@@ -1,7 +1,9 @@
 //! Commands for pages, links, related items, raw file bytes (paste, PDF editor, page export),
-//! file versions and the assistant.
+//! file versions, the assistant, and the auto-lock warning for unsaved edits.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use dossier_core::assistant::{Answer, ClipIdea, FormField};
 use dossier_core::change::Actor;
@@ -267,4 +269,30 @@ pub async fn doc_unlock_pdf(st: State<'_, AppState>, id: String, password: Strin
     .await?;
     st.with_jobs(|j| j.wake());
     Ok(())
+}
+
+/* Auto-lock warning ------------------------------------------------------------------------- */
+
+/// The UI has edits that are not saved yet (a leave guard reports dirty). Only decides whether
+/// auto-lock warns first; it never delays or blocks the lock.
+pub(crate) static UNSAVED: AtomicBool = AtomicBool::new(false);
+/// The warning for the current idle stretch was sent (cleared by `touch`).
+pub(crate) static LOCK_WARNED: AtomicBool = AtomicBool::new(false);
+/// How long before auto-lock the UI is warned. The check runs every 20 s, so the warning comes
+/// 30 to 50 s before the limit and the lock 30 to 70 s after the warning.
+const WARN_BEFORE: Duration = Duration::from_secs(30);
+
+#[tauri::command]
+pub fn set_unsaved(unsaved: bool) {
+    UNSAVED.store(unsaved, Ordering::SeqCst);
+}
+
+/// Time left before auto-lock, once per idle stretch, when the UI has unsaved edits and the
+/// lock is near (`WARN_BEFORE` to `WARN_BEFORE` + 20 s away).
+pub(crate) fn locking_soon(st: &AppState, limit: Duration) -> Option<Duration> {
+    let unlocked = st.session.read().map(|s| s.is_some()).unwrap_or(false);
+    let idle = st.last_activity.lock().map(|t| t.elapsed()).ok()?;
+    let left = limit.checked_sub(idle)?;
+    let near = left <= WARN_BEFORE + Duration::from_secs(20) && left > Duration::from_secs(5);
+    (unlocked && near && UNSAVED.load(Ordering::SeqCst) && !LOCK_WARNED.swap(true, Ordering::SeqCst)).then_some(left)
 }

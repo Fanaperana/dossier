@@ -650,9 +650,15 @@ fn start_auto_lock(app: AppHandle) {
             if minutes == 0 {
                 continue;
             }
+            let limit = Duration::from_secs(u64::from(minutes) * 60);
+            // Before the lock, not instead of it: with unsaved edits the UI gets a warning it
+            // can answer (save, or touch to keep working). The lock below is unchanged.
+            if let Some(left) = extras::locking_soon(&st, limit) {
+                let _ = app.emit("locking-soon", left.as_secs());
+            }
             // Decide and lock under `transition`, so an unlock cannot slip in between. The
             // worker is joined after "locked" is sent, on the teardown thread.
-            if st.auto_lock_tick(Duration::from_secs(u64::from(minutes) * 60)) {
+            if st.auto_lock_tick(limit) {
                 let _ = app.emit("locked", ());
             }
         }
@@ -665,7 +671,9 @@ fn touch(st: State<AppState>) {
     if let Ok(mut t) = st.last_activity.lock() {
         *t = Instant::now();
     }
+    extras::LOCK_WARNED.store(false, Ordering::SeqCst);
 }
+
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -710,6 +718,7 @@ pub fn run() {
             vault_create,
             vault_unlock,
             vault_lock,
+            extras::set_unsaved,
             vault_change_passphrase,
             vault_rotate_key,
             docs_list,
@@ -789,6 +798,44 @@ mod tests {
         *st.last_activity.lock().unwrap() = old;
         let _ = st.vault();
         assert_eq!(*st.last_activity.lock().unwrap(), old, "a command refreshed last_activity");
+    }
+
+    /// Auto-lock warns once, 30 to 50 s before the limit, and only with unsaved edits and an
+    /// open vault. The warning does not lock or touch: `auto_lock_tick` still decides alone.
+    #[test]
+    fn warns_before_auto_lock_only_with_unsaved_edits() {
+        use extras::{LOCK_WARNED, UNSAVED, locking_soon};
+        let root = std::env::temp_dir().join(format!("dossier-warn-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dir = root.join("vault");
+        let pass = "orange river quiet lamp";
+        drop(Vault::create(&dir, "Warn", pass).expect("create"));
+        let st = state(&root.join("config"));
+        let limit = Duration::from_secs(600);
+        let idle_for = |secs: u64| *st.last_activity.lock().unwrap() = Instant::now() - Duration::from_secs(secs);
+        UNSAVED.store(true, Ordering::SeqCst);
+        LOCK_WARNED.store(false, Ordering::SeqCst);
+        idle_for(560);
+        assert!(locking_soon(&st, limit).is_none(), "locked vault: nothing to warn about");
+        open_session_with(&st, Vault::unlock(&dir, pass).expect("unlock"), Arc::new(|_| {})).expect("open");
+        UNSAVED.store(false, Ordering::SeqCst);
+        idle_for(560);
+        assert!(locking_soon(&st, limit).is_none(), "no unsaved edits: no warning");
+        UNSAVED.store(true, Ordering::SeqCst);
+        idle_for(500);
+        assert!(locking_soon(&st, limit).is_none(), "too early");
+        idle_for(560);
+        let left = locking_soon(&st, limit).expect("warned");
+        assert!((Duration::from_secs(35)..=Duration::from_secs(40)).contains(&left), "{left:?}");
+        assert!(locking_soon(&st, limit).is_none(), "warned once per idle stretch");
+        assert!(!st.auto_lock_tick(limit), "the warning does not lock early");
+        LOCK_WARNED.store(false, Ordering::SeqCst); // what `touch` does
+        idle_for(601);
+        assert!(locking_soon(&st, limit).is_none(), "past the limit: the lock, not a warning");
+        assert!(st.auto_lock_tick(limit), "the lock is unchanged");
+        UNSAVED.store(false, Ordering::SeqCst);
+        st.wait_retired();
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// Conformance check of the model in `formal/models/src/session.rs` against the real code:
