@@ -28,8 +28,10 @@ A **vault** is a folder `D` with:
   `"DSB1" ‖ nonce ‖ XChaCha20-Poly1305(derive(DEK, "… blob encryption"), nonce, m, aad = n)`.
 
 The **app** (Tauri shell) has: `session ∈ {None} ∪ Vault`, `mcp ∈ {None} ∪ Vault` (the handle the
-MCP server reads), `worker ∈ {None} ∪ Vault` (the background job thread), the screen
-`ui ∈ {Locked, Unlocked}`, `last_activity`, and the mutex `transition`.
+MCP server reads), `worker ∈ {None} ∪ Vault` (the background job thread), `stopping` (a worker told
+to stop at lock and not joined yet), the in-use `lease`, the screen `ui ∈ {Locked, Unlocked}`,
+`last_activity` (set by an unlock and by real input through `touch` only; commands do not count),
+and the mutex `transition`.
 
 A **token** is `(id, name, H_k(secret), scope, expires_at, revoked)` with
 `scope = (tags_any, types_any, read_files, write)`.
@@ -41,12 +43,14 @@ A **token** is `(id, name, H_k(secret), scope, expires_at, revoked)` with
 | `create(D, name, p)` | `D/vault.json` absent; `|p| ≥ 8`; `name ≠ ""` | New `DEK`; `vault.json` written atomically; recovery key returned once |
 | `unlock(D, p)` | `vault.json` present | `Open(KEK_p, Wp) = DEK` or `BadKey`; index opened with the derived key |
 | `unlock_recovery(D, r)` | as above | `Open(KEK_r, Wr) = DEK` or `BadKey`, with `r` normalized (P2) |
-| `lock()` | — | `mcp = None`, then `session = None`, then the worker stopped; keys zeroized on last drop |
+| `lock()` | — | under `transition`: `mcp = None`, then `session = None`, then the worker and AI calls told to stop (cancel flags); "locked" is shown; a teardown thread then joins the worker, drops the lease and the vault (keys zeroized on last drop). An unlock waits for that teardown |
+| `change_passphrase(c, p)` | vault unlocked; `c` is the passphrase **or** the recovery key and unwraps the session's `DEK` | `Wp = Seal(KEK_p', DEK)`, same `DEK` (old copies of `vault.json` still open with the old passphrase) |
+| `rotate(D, c, p)` | vault locked; `c` unwraps `DEK` | new `DEK'`; every blob re-encrypted under `DEK'` (new names), index copied under `DEK'` with the names rewritten, tokens revoked, `vault.json` wrapped by `p` and a new recovery key (returned once); `vault.json` replaced atomically (commit), then old index and blobs removed. Journal `rotation.json` + `rotation-new.txt`: the next unlock finishes a committed rotation or undoes an uncommitted one |
 | `apply(actor, change)` | vault unlocked | change applied (transaction where possible) **and** one audit row `(time, actor, action, target, detail)` without secrets |
 | `import(bytes)` | type supported, `0 < |bytes| ≤ 80 MB` | one document per distinct `bytes` (dedupe by BLAKE3) |
 | `replace_file(id, bytes)` | document exists | old file kept as a version, new file current |
-| `export(out)` | vault unlocked | `out` is a zip of `vault.json`, `index.db` (after a WAL checkpoint under the index lock) and all blobs, plus `manifest.json` with BLAKE3 of every entry; written to `out.tmp` then renamed |
-| `restore(f, D')` | `D'` absent or empty | staged in `D'.restoring`, every entry checked (P1) and hashed, renamed to `D'` |
+| `export(out)` | vault unlocked; `out` not in a system folder | `out` is a zip of `vault.json`, `index.db` (after a WAL checkpoint under the index lock) and all blobs, plus `manifest.json` with BLAKE3 of every entry and `mac = BLAKE3_keyed(derive(DEK, "… backup manifest"), manifest without mac)`; written to `out.tmp` then renamed |
+| `restore(f, D')` | `D'` absent or empty | staged in `D'.restoring`, every entry checked (P1) and hashed, the manifest kept as `restored-manifest.json`, renamed to `D'`. The first unlock checks the MAC with the unwrapped `DEK`: a bad MAC refuses the unlock, a missing one (older backup) opens with a warning |
 | MCP call with token `t` | `t` valid, not revoked, not expired | results limited to documents `d` with `allows(t.scope, d)` (P7, P14) |
 
 ## 3. Security invariants
@@ -63,8 +67,15 @@ A **token** is `(id, name, H_k(secret), scope, expires_at, revoked)` with
 | S1 | Consistency: when no lock, unlock or auto-lock is running, `ui = Locked ⇔ session = mcp = worker = None`, and `ui = Unlocked ⇒ session = mcp = worker ≠ None` | M | `formal/models/src/session.rs`, `formal/tla/Session.tla` |
 | S2 | Auto-lock never locks a vault the user unlocked after the idle time was measured | M | same |
 | S3 | A decrypted-file or MCP request that starts while the app shows Locked gets no data | M | same |
+| S4 | Never two workers on a vault at once (a new one while the old one is still stopping), and no worker, running or stopping, without the in-use lease | M | same |
+| S5 | Only real input and an unlock count as activity: a command does not refresh `last_activity` | T | `src-tauri/src/lib.rs` test `commands_do_not_count_as_activity` |
+| S6 | Lock does not wait for the AI: the worker's AI call in flight is cancelled and the worker joins in under 2 s (measured: 0.28 s, against 19.8 s before the fix with a fake Ollama that hangs); command AI calls give up at lock too | T | `jobs.rs` test `stop_cancels_an_ai_call_in_flight` |
+| N1 | The AI client uses no proxy from the environment and follows no redirect | T | `crates/core/tests/ai_net.rs`, `ai.rs` test `redirects_are_not_followed` |
+| K1 | After `rotate`, an old `vault.json` with the old passphrase opens nothing in the vault folder, the old recovery key fails, no old blob remains, tokens are revoked | T | `rotate.rs` tests |
+| K2 | Rotation is crash-safe: stopped after any step (journal, blobs, index, commit), the vault opens with exactly the old or exactly the new secret, all documents readable, nothing of the rotation left behind | T | `rotate.rs` test `an_interrupted_rotation_opens_old_or_new` |
 | B1 | Restore is all or nothing under power loss: when no restore runs, the target is absent or a complete vault, never partial | M | `formal/models/src/backup.rs`, `formal/tla/Restore.tla` |
 | B2 | A restore never completes from a damaged backup | M, T | same; `backup.rs` tests |
+| B3 | A backup changed on purpose (another `vault.json` swapped in with fixed-up plain hashes) does not open: the manifest MAC fails at the first unlock | T | `backup.rs` test `a_backup_with_a_swapped_key_file_is_refused_at_unlock` |
 | A1 | Every change through `change::apply` writes exactly one audit row; token secrets never appear in the audit log | T | `docs.rs`, `tokens.rs` tests |
 
 ## 4. Data invariants
@@ -80,6 +91,7 @@ A **token** is `(id, name, H_k(secret), scope, expires_at, revoked)` with
 | P13 | Backup round trip: any vault restores to the same documents, texts and pages and opens with the same passphrase | P | `properties.rs` |
 | D1 | The same bytes are one document | T | `docs.rs` tests |
 | D2 | Editing a file never loses the old one (it becomes a version; restoring a version keeps the current one as a version) | T | `files.rs` tests |
+| D3 | A delete never removes a blob that a concurrent import of the same bytes points at: "still used?" and the delete run under the index lock, and writers put the blob again under that lock | T | `docs.rs` test `delete_racing_an_import_of_the_same_bytes_keeps_the_blob` |
 
 ## 5. Trusted base and limits
 
@@ -100,6 +112,13 @@ Ollama (whose output is treated as untrusted input: it is parsed and cleaned, ne
   Java tool was not permitted). The same models are checked exhaustively by `dossier-models`.
 - The UI, OCR and AI quality are outside this specification; see the test plan and the benchmarks in
   the README.
+- Work in flight at lock: AI calls (worker and commands) are cancelled; other command work and MCP
+  requests already running finish with their reference to the vault (milliseconds: index reads), then
+  the keys are dropped. A cancelled AI request finishes on its own helper thread (at most 120 s) and
+  holds only its request body (an excerpt of the document text, or a page image), not the keys.
+- WebView2 may write crash dumps (`EBWebView\Crashpad\reports` in the app's data folder) that can hold
+  decrypted page memory. Dossier does not change WebView2's crash reporting; upload follows the Windows
+  diagnostic-data setting.
 
 ## 6. Bugs found by this work
 
@@ -111,6 +130,14 @@ Ollama (whose output is treated as untrusted input: it is parsed and cleaned, ne
 | T (writing P4) | `[[[[file:x]]` (extra brackets) gave no link | Innermost `[[` is used |
 | T (user test pass, P8) | `http://[::1]:11434` was refused: the host was cut at the first colon | Byte comparison against the three hosts; P8 covers IPv6 |
 | K (making P5 provable) | `# #tax` was stored as the tag `#tax` (shown `##tax`), a second spelling of `tax`: only one `#` run was stripped | Leading `#` and spaces in any mix are dropped; P5 proves idempotence and no leading `#` |
+| Review (N1) | AI requests followed `HTTP(S)_PROXY`/`ALL_PROXY` (ureq's default) and redirects, so a document could leave the PC despite `is_loopback` | `.proxy(None)`, `.max_redirects(0)`; a 3xx is an error |
+| Review (S5) | Every command refreshed `last_activity`, so background reloads after worker events kept the vault from auto-locking | Only `touch` (pointer, key, wheel input, throttled) and an unlock count |
+| Review (S6), M (S4) | Lock joined the worker on the UI thread, up to the 300 s AI timeout, with the keys still in memory | Lock is async: "locked" is sent first, the worker joins on a teardown thread; AI calls are cancellable (100 ms) and time out after 120 s. The model found that the next unlock must wait for that teardown (else two workers, and the old teardown removes the new lease) |
+| Review | After a recovery-key unlock no new passphrase could be set (the old one was required) | The recovery key counts as "current"; the lock screen offers "Set a new passphrase" after a recovery unlock |
+| Review (B3, K1, K2) | The backup manifest was not authenticated; a passphrase change kept the same data key, so an old `vault.json` plus an old leaked passphrase opened current data | Manifest MAC checked at the first unlock after restore; "Also replace the data key" (crash-safe rotation) in Settings, and a plain warning when only the passphrase changes |
+| Review | Copy put recovery keys and tokens in clipboard history; Print did not say it spools | Copy warns and clears the clipboard after 60 s if it still holds the secret; Print says what it does |
+| Review | Commands accepted any path | Save-original, add files, backup export and add-source refuse system folders (Windows, Program Files, ProgramData, Startup) |
+| Review (D3) | Deleting a document could remove the blob of a concurrent import of the same bytes | Check and delete under the index lock; writers re-put under it |
 
 ## 7. How to re-run
 

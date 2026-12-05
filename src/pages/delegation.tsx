@@ -1,5 +1,6 @@
-import { Bot, Check, CircleAlert, Copy, KeyRound, Plus, ShieldCheck, ShieldOff } from 'lucide-react';
+import { Bot, CircleAlert, KeyRound, Plus, ShieldCheck, ShieldOff } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { CopySecretButton } from '@/components/secret';
 import { TagInput } from '@/components/tag-input';
 import { Button, Dialog, Field, Input, Pill, SectionLabel, Switch, TagPill } from '@/components/ui';
 import { api, type AuditEntry, type McpInfo, type Scope, type TokenInfo } from '@/lib/api';
@@ -7,22 +8,13 @@ import { useApp } from '@/lib/store';
 import { useToast } from '@/lib/toast';
 import { cn, day, daysUntil, message, relative } from '@/lib/utils';
 
+/** A block that holds the token: Copy clears the clipboard after 60 s (`copySecret`). */
 function CopyBlock({ label, text }: { label: string; text: string }) {
-  const [done, setDone] = useState(false);
   return (
     <div>
       <div className="mb-1 flex items-center text-[12px] font-medium text-muted-foreground">
         <span className="flex-1">{label}</span>
-        <button
-          onClick={() => {
-            void navigator.clipboard.writeText(text);
-            setDone(true);
-            setTimeout(() => setDone(false), 1500);
-          }}
-          className="flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-hover hover:text-foreground"
-        >
-          {done ? <Check className="size-3.5 text-green" /> : <Copy className="size-3.5" />} {done ? 'Copied' : 'Copy'}
-        </button>
+        <CopySecretButton small text={text} />
       </div>
       <pre className="overflow-x-auto whitespace-pre-wrap break-all rounded-md border border-border bg-code p-2.5 font-mono text-[11.5px] leading-relaxed">{text}</pre>
     </div>
@@ -173,6 +165,7 @@ export function DelegationPage() {
               label="Other MCP clients (JSON)"
               text={JSON.stringify({ mcpServers: { dossier: { type: 'http', url: mcp.url, headers: { Authorization: `Bearer ${secret.token}` } } } }, null, 2)}
             />
+            <p className="text-[11.5px] text-faint">Windows may keep what you copy in clipboard history (Win+V) and, if clipboard sync is on, in the cloud. Dossier clears the clipboard 60 s after a copy if it still holds the token: paste it into your agent's settings now.</p>
             <div className="flex justify-end">
               <Button variant="primary" onClick={() => setSecret(null)}>
                 Done

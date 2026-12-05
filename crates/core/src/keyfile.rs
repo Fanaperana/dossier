@@ -68,6 +68,22 @@ impl KeyFile {
         Ok(())
     }
 
+    /// The same vault (id, name, date) with a new data key wrapped by `passphrase` and by a new
+    /// recovery key, which is returned to show once. Used by data-key rotation (`rotate.rs`).
+    pub fn rewrap(&self, dek: &Key, passphrase: &str, kdf: KdfParams, recovery_kdf: KdfParams) -> Result<(KeyFile, String)> {
+        check_passphrase(passphrase)?;
+        let recovery_key = crypto::new_recovery_key();
+        let rk = crypto::normalize_recovery_key(&recovery_key);
+        let kf = KeyFile {
+            wrapped: crypto::seal(&kdf.derive(passphrase.as_bytes())?, &dek.0, WRAP_AAD),
+            recovery: crypto::seal(&recovery_kdf.derive(rk.as_bytes())?, &dek.0, WRAP_AAD),
+            kdf,
+            recovery_kdf,
+            ..self.clone()
+        };
+        Ok((kf, recovery_key))
+    }
+
     pub fn load(dir: &Path) -> Result<Self> {
         let p = dir.join(FILE_NAME);
         let text = std::fs::read_to_string(&p).map_err(|_| Error::NotFound(format!("no vault at {}", dir.display())))?;

@@ -4,7 +4,11 @@
 //! by the passphrase and the recovery key), `index.db` (SQLCipher) and `blobs/` (each file
 //! encrypted). Nothing is decrypted to make it, so the backup is as safe as the vault: opening
 //! it needs the passphrase or the recovery key. `manifest.json` holds a BLAKE3 hash of every
-//! entry, so a damaged or changed backup is refused on restore.
+//! entry, so a damaged backup is refused on restore. Plain hashes do not stop someone who edits
+//! the file on purpose (they can fix the hashes), so the manifest also carries a MAC keyed by
+//! the vault's data key: the first unlock after a restore checks it and refuses a backup that
+//! was changed after it was made (an older `vault.json` slipped in, files mixed from two
+//! backups). The MAC needs the data key, so it is checked at unlock, not at restore.
 
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
@@ -30,6 +34,42 @@ pub struct Manifest {
     pub pages: i64,
     /// Entry path -> BLAKE3 hex of its bytes.
     pub files: BTreeMap<String, String>,
+    /// Keyed BLAKE3 (key from the data key) of this manifest without `mac`. Missing in backups
+    /// made by older versions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mac: Option<String>,
+}
+
+/// Next to a restored vault until its first unlock: the manifest whose MAC that unlock checks.
+pub const RESTORED: &str = "restored-manifest.json";
+
+fn manifest_mac(key: &crate::crypto::Key, m: &Manifest) -> Result<String> {
+    let bare = Manifest { mac: None, ..m.clone() };
+    Ok(blake3::keyed_hash(&key.0, &serde_json::to_vec(&bare)?).to_hex().to_string())
+}
+
+/// First unlock after a restore: check the backup's manifest against the data key. A bad MAC
+/// refuses the unlock (and keeps refusing); a backup without a MAC (older version) opens with a
+/// warning. Once checked, the manifest copy is removed.
+pub(crate) fn check_restored(dir: &Path, dek: &crate::crypto::Key) -> Result<Option<String>> {
+    let path = dir.join(RESTORED);
+    let Ok(bytes) = std::fs::read(&path) else { return Ok(None) };
+    let m: Manifest = serde_json::from_slice(&bytes).map_err(|e| Error::Corrupt(format!("{RESTORED}: {e}")))?;
+    let warning = match &m.mac {
+        Some(mac) if constant_eq(mac.as_bytes(), manifest_mac(&crate::vault::manifest_key(dek), &m)?.as_bytes()) => None,
+        Some(_) => {
+            return Err(Error::Corrupt(
+                "this vault was restored from a backup that was changed after it was made (its file list does not match its key). Do not use it: restore from another copy of the backup.".into(),
+            ));
+        }
+        None => Some("This vault was restored from a backup made by an older Dossier, which has no tamper check. If you did not make that backup yourself, restore from a newer one.".to_string()),
+    };
+    std::fs::remove_file(&path)?;
+    Ok(warning)
+}
+
+fn constant_eq(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -46,6 +86,7 @@ fn zip_err(e: impl std::fmt::Display) -> Error {
 
 /// Write a backup of an unlocked vault. Writes are paused while the index is copied.
 pub fn export(vault: &Vault, out: &Path) -> Result<BackupReport> {
+    crate::vault::check_user_path(out)?;
     let start = Instant::now();
     let tmp = out.with_extension("dossier.tmp");
     let file = std::fs::File::create(&tmp)?;
@@ -82,7 +123,7 @@ pub fn export(vault: &Vault, out: &Path) -> Result<BackupReport> {
             add(&mut z, &name, &std::fs::read(e.path())?)?;
         }
     }
-    let manifest = Manifest {
+    let mut manifest = Manifest {
         format: 1,
         app_version: env!("CARGO_PKG_VERSION").into(),
         vault_id: vault.id(),
@@ -91,7 +132,9 @@ pub fn export(vault: &Vault, out: &Path) -> Result<BackupReport> {
         documents,
         pages,
         files: files.clone(),
+        mac: None,
     };
+    manifest.mac = Some(manifest_mac(&vault.manifest_key(), &manifest)?);
     z.start_file(MANIFEST, opts).map_err(zip_err)?;
     z.write_all(&serde_json::to_vec_pretty(&manifest)?)?;
     z.finish().map_err(zip_err)?;
@@ -211,6 +254,8 @@ pub fn restore(path: &Path, dest: &Path) -> Result<Manifest> {
             }
             std::fs::write(target, bytes)?;
         }
+        // For the first unlock, which checks the manifest's MAC with the data key.
+        std::fs::write(stage.join(RESTORED), serde_json::to_vec(&manifest)?)?;
         // An empty target folder the user chose is replaced by the staged one.
         if dest.is_dir() {
             std::fs::remove_dir(dest)?;
@@ -265,6 +310,53 @@ mod tests {
         let dest2 = out.path().join("restored2");
         assert!(matches!(restore(&bad, &dest2), Err(Error::Corrupt(_))));
         assert!(!dest2.exists() && !staging_dir(&dest2).exists());
+    }
+
+    /// Rewrite a backup with `vault.json` replaced and the manifest's plain hash updated to
+    /// match: what someone without the data key can do to a backup file.
+    fn swap_keyfile(file: &Path, keyfile: &[u8], out: &Path) {
+        let mut src = zip::ZipArchive::new(std::fs::File::open(file).unwrap()).unwrap();
+        let mut m: serde_json::Value = serde_json::from_reader(src.by_name(MANIFEST).unwrap()).unwrap();
+        m["files"][crate::keyfile::FILE_NAME] = serde_json::json!(blake3::hash(keyfile).to_hex().to_string());
+        let mut z = zip::ZipWriter::new(std::fs::File::create(out).unwrap());
+        let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        for i in 0..src.len() {
+            let mut e = src.by_index(i).unwrap();
+            let name = e.name().unwrap().to_string();
+            let mut bytes = Vec::new();
+            e.read_to_end(&mut bytes).unwrap();
+            z.start_file(&name, opts).unwrap();
+            match name.as_str() {
+                MANIFEST => z.write_all(&serde_json::to_vec(&m).unwrap()).unwrap(),
+                crate::keyfile::FILE_NAME => z.write_all(keyfile).unwrap(),
+                _ => z.write_all(&bytes).unwrap(),
+            }
+        }
+        z.finish().unwrap();
+    }
+
+    /// A backup whose `vault.json` was swapped for an older one (with an old, leaked passphrase)
+    /// still passes the plain hashes; the keyed manifest check refuses it at the first unlock.
+    #[test]
+    fn a_backup_with_a_swapped_key_file_is_refused_at_unlock() {
+        let (d, v) = crate::vault::test_vault();
+        let old_keyfile = std::fs::read(d.path().join(crate::keyfile::FILE_NAME)).unwrap();
+        v.change_passphrase("test passphrase", "the new passphrase").unwrap();
+        crate::docs::insert_for_test(&v, "Tax return of Jane Fakeperson", "tax");
+        let out = tempfile::tempdir().unwrap();
+        let file = out.path().join("b.dossier");
+        export(&v, &file).unwrap();
+        let bad = out.path().join("swapped.dossier");
+        swap_keyfile(&file, &old_keyfile, &bad);
+        let dest = out.path().join("restored");
+        restore(&bad, &dest).expect("the plain hashes match");
+        let err = Vault::unlock(&dest, "test passphrase").err().expect("the old passphrase must not open the swapped backup");
+        assert!(matches!(err, Error::Corrupt(ref m) if m.contains("changed after it was made")), "{err}");
+        // The untouched backup restores and opens, once and for good.
+        let good = out.path().join("good");
+        restore(&file, &good).unwrap();
+        assert!(Vault::unlock(&good, "the new passphrase").unwrap().info().unwrap().warnings.is_empty());
+        assert!(Vault::unlock(&good, "the new passphrase").is_ok());
     }
 
     #[test]

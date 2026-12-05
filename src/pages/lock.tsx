@@ -1,7 +1,8 @@
 import { open } from '@tauri-apps/plugin-dialog';
-import { ArchiveRestore, ArrowLeft, Check, TriangleAlert, ChevronRight, Copy, FolderOpen, KeyRound, LoaderCircle, Lock, Plus, ShieldCheck, FolderLock } from 'lucide-react';
+import { ArchiveRestore, ArrowLeft, Check, TriangleAlert, ChevronRight, FolderOpen, KeyRound, LoaderCircle, Lock, Plus, ShieldCheck, FolderLock } from 'lucide-react';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { RestoreBackup } from '@/components/backup';
+import { RecoveryKeyBox } from '@/components/secret';
 import { Button, Field, Input } from '@/components/ui';
 import { api, type VaultInfo, type Workspace } from '@/lib/api';
 import { useToast } from '@/lib/toast';
@@ -76,6 +77,7 @@ function Unlock({ workspaces, chosen, onChoose, onUnlocked, onCreate, onRestore,
   const [error, setError] = useState<string | null>(null);
   // Another PC holds the vault (its in-use marker is fresh): offer "Open anyway".
   const [inUse, setInUse] = useState(false);
+  const [recovered, setRecovered] = useState<{ info: VaultInfo; key: string } | null>(null);
   const toast = useToast();
 
   const submit = async (e: FormEvent | null, force = false) => {
@@ -87,7 +89,9 @@ function Unlock({ workspaces, chosen, onChoose, onUnlocked, onCreate, onRestore,
       const info = await api.unlock(chosen.path, secret, recovery, force);
       setInUse(false);
       for (const w of info.warnings ?? []) toast(w, 'error');
-      onUnlocked(info);
+      // Opened with the recovery key: the passphrase is probably forgotten. Offer a new one now.
+      if (recovery) setRecovered({ info, key: secret });
+      else onUnlocked(info);
     } catch (err) {
       const msg = message(err);
       setError(msg);
@@ -99,6 +103,7 @@ function Unlock({ workspaces, chosen, onChoose, onUnlocked, onCreate, onRestore,
     }
   };
 
+  if (recovered) return <NewPassphrase recoveryKey={recovered.key} onDone={() => onUnlocked(recovered.info)} />;
   const hints = folderHints(workspaces);
   const newest = newestOfSameName(workspaces);
   return (
@@ -192,6 +197,53 @@ function Unlock({ workspaces, chosen, onChoose, onUnlocked, onCreate, onRestore,
   );
 }
 
+/** Right after a recovery-key unlock: set a new passphrase, with the recovery key as the current secret. */
+function NewPassphrase({ recoveryKey, onDone }: { recoveryKey: string; onDone(): void }) {
+  const [pw, setPw] = useState('');
+  const [again, setAgain] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const toast = useToast();
+  return (
+    <form
+      className="space-y-3"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        if (pw !== again) return setError('The passphrases are not the same.');
+        setBusy(true);
+        setError(null);
+        try {
+          await api.changePassphrase(recoveryKey, pw);
+          toast('New passphrase set. Your recovery key still works.');
+          onDone();
+        } catch (err) {
+          setError(message(err));
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      <div>
+        <h2 className="font-heading text-[15px] font-bold">Set a new passphrase</h2>
+        <p className="mt-1 text-[12.5px] text-muted-foreground">You opened the vault with the recovery key. Choose a new passphrase so you can open it next time without the key.</p>
+      </div>
+      <Field label="New passphrase" hint="8 characters or more. Four or more random words are strong and easy to type.">
+        <Input type="password" autoFocus value={pw} onChange={(e) => setPw(e.target.value)} className="h-9" />
+      </Field>
+      <Field label="New passphrase again">
+        <Input type="password" value={again} onChange={(e) => setAgain(e.target.value)} className="h-9" />
+      </Field>
+      {error && <div className="text-[12.5px] text-red">{error}</div>}
+      <Button type="submit" variant="primary" size="md" className="h-9 w-full" disabled={busy || pw.length < 8 || !again}>
+        {busy ? <LoaderCircle className="animate-spin" /> : <ShieldCheck />} Set passphrase
+      </Button>
+      <Button className="w-full" disabled={busy} onClick={onDone}>
+        Not now
+      </Button>
+    </form>
+  );
+}
+
 function CreateVault({ canGoBack, onBack, onUnlocked, onRestore }: { canGoBack: boolean; onBack(): void; onUnlocked(i: VaultInfo): void; onRestore(): void }) {
   const [name, setName] = useState('Personal');
   const [path, setPath] = useState('');
@@ -202,7 +254,6 @@ function CreateVault({ canGoBack, onBack, onUnlocked, onRestore }: { canGoBack: 
   const [error, setError] = useState<string | null>(null);
   const [created, setCreated] = useState<{ info: VaultInfo; key: string } | null>(null);
   const [saved, setSaved] = useState(false);
-  const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     if (!pathTouched) void api.defaultVaultDir(name || 'Personal').then(setPath);
@@ -217,21 +268,7 @@ function CreateVault({ canGoBack, onBack, onUnlocked, onRestore }: { canGoBack: 
             <h2 className="font-heading text-[15px] font-bold">Your recovery key</h2>
             <p className="mt-1 text-[12.5px] text-muted-foreground">If you forget your passphrase, this key is the only way back in. Nobody else can reset it. Write it on paper and keep it somewhere safe.</p>
           </div>
-          <div className="rounded-lg border-2 border-dashed border-signal/50 bg-signal-soft px-3 py-4 text-center font-mono text-[15px] font-bold tracking-wider">{created.key}</div>
-          <div className="flex gap-2">
-            <Button
-              className="flex-1"
-              onClick={() => {
-                void navigator.clipboard.writeText(created.key);
-                setCopied(true);
-              }}
-            >
-              {copied ? <Check className="text-green" /> : <Copy />} {copied ? 'Copied' : 'Copy'}
-            </Button>
-            <Button className="flex-1" onClick={() => window.print()}>
-              Print
-            </Button>
-          </div>
+          <RecoveryKeyBox value={created.key} />
           <label className="flex items-start gap-2 text-[13px]">
             <input type="checkbox" checked={saved} onChange={(e) => setSaved(e.target.checked)} className="mt-0.5 size-4 accent-[var(--signal)]" />I wrote it down or printed it. I understand it is shown only now.
           </label>
