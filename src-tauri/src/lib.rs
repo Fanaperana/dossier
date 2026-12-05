@@ -7,6 +7,7 @@ mod protocol;
 mod workspaces;
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
@@ -24,6 +25,9 @@ use workspaces::{AppSettings, Workspace, Workspaces};
 pub struct Session {
     pub vault: Arc<Vault>,
     jobs: Jobs,
+    /// Raised at lock: AI calls of commands still running (ask, search, fill a form) give up
+    /// instead of finishing with the vault after it is locked.
+    cancel: Arc<AtomicBool>,
     /// The vault folder's in-use marker (`dossier_core::lease`), renewed every minute and
     /// removed when the session drops. `None` when the folder is read-only.
     lease: Option<dossier_core::lease::Guard>,
@@ -39,7 +43,13 @@ pub struct AppState {
     /// could show Unlocked with no vault, and auto-lock could lock a vault just unlocked
     /// (both found by the model checker: `formal/models/src/session.rs`).
     transition: Mutex<()>,
+    /// Teardowns of locked sessions still running (join the worker, then drop the lease).
+    /// An unlock waits for them (S4 in `formal/models/src/session.rs`).
+    retiring: Mutex<Vec<std::thread::JoinHandle<()>>>,
 }
+
+/// The cancel flag of the open session, for AI handles made outside `AppState` (`ai_for`).
+static CANCEL: Mutex<Option<Arc<AtomicBool>>> = Mutex::new(None);
 
 type Res<T> = Result<T, String>;
 
@@ -48,10 +58,9 @@ fn e(err: impl std::fmt::Display) -> String {
 }
 
 impl AppState {
+    /// The open vault. Not activity: only real input (`touch`) and an unlock keep auto-lock
+    /// away, so background reloads (the store refetching after worker events) cannot.
     fn vault(&self) -> Res<Arc<Vault>> {
-        if let Ok(mut t) = self.last_activity.lock() {
-            *t = Instant::now();
-        }
         self.session.read().map_err(e)?.as_ref().map(|s| s.vault.clone()).ok_or_else(|| "the vault is locked".to_string())
     }
 
@@ -59,23 +68,63 @@ impl AppState {
         self.session.read().ok()?.as_ref().map(|s| f(&s.jobs))
     }
 
+    /// Lock: no new request gets data once this returns; the worker is joined afterwards on a
+    /// teardown thread (`retire`), so the caller can show Locked at once.
     fn lock(&self) {
         let _t = self.transition.lock();
         self.lock_inner();
     }
 
-    /// Lock without taking `transition` (the caller holds it).
+    /// The auto-lock decision: lock when unlocked and idle for longer than `limit`. Decided and
+    /// done under `transition`, so an unlock cannot slip in between. Returns whether it locked.
+    fn auto_lock_tick(&self, limit: Duration) -> bool {
+        let Ok(_t) = self.transition.lock() else { return false };
+        let unlocked = self.session.read().map(|s| s.is_some()).unwrap_or(false);
+        let idle = self.last_activity.lock().map(|t| t.elapsed()).unwrap_or_default();
+        let lock = unlocked && idle > limit;
+        if lock {
+            self.lock_inner();
+        }
+        lock
+    }
+
+    /// Lock without taking `transition` (the caller holds it): MCP handle first, then the
+    /// session; the worker and AI calls are told to stop, and the teardown runs off this thread.
     fn lock_inner(&self) {
         if let Ok(mut m) = self.mcp.write() {
             *m = None;
         }
-        // Dropping the session stops the worker, closes the index and wipes the keys.
         let old = self.session.write().ok().and_then(|mut s| s.take());
-        if let Some(mut s) = old {
+        // PDF passwords typed this session live only in memory and go with the session.
+        dossier_core::locked_pdf::forget_all();
+        if let Some(s) = old {
+            s.cancel.store(true, Ordering::SeqCst);
+            s.jobs.signal_stop();
+            self.retire(s);
+        }
+    }
+
+    /// Join the stopped worker, then remove the in-use marker, then drop the vault (its keys are
+    /// wiped when the last reference goes). In that order: the marker must outlive the worker.
+    fn retire(&self, mut s: Session) {
+        let h = std::thread::Builder::new().name("dossier-retire".into()).spawn(move || {
             s.jobs.stop();
-            // Remove the in-use marker (stops its heartbeat first), still under `transition`.
             drop(s.lease.take());
             drop(s);
+        });
+        // Without a thread the closure is dropped here, and the session with it: `Jobs` joins
+        // on drop and the lease guard removes the marker, so the teardown still happens.
+        if let (Ok(h), Ok(mut r)) = (h, self.retiring.lock()) {
+            r.push(h);
+        }
+    }
+
+    /// Wait for every earlier session's teardown (an unlock must not start a second worker or
+    /// take the lease the old teardown is about to remove).
+    fn wait_retired(&self) {
+        let hs: Vec<_> = self.retiring.lock().map(|mut r| r.drain(..).collect()).unwrap_or_default();
+        for h in hs {
+            let _ = h.join();
         }
         dossier_core::locked_pdf::forget_all();
     }
@@ -87,30 +136,42 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> dossier_core::Result<T>
 }
 
 fn open_session(app: &AppHandle, st: &AppState, vault: Vault) -> Res<VaultInfo> {
-    let _t = st.transition.lock().map_err(e)?;
-    st.lock_inner();
-    // Fresh activity before the session becomes visible, so auto-lock never sees an old idle time.
-    if let Ok(mut t) = st.last_activity.lock() {
-        *t = Instant::now();
-    }
-    let vault = Arc::new(vault);
     let handle = app.clone();
-    let jobs = Jobs::start(
-        vault.clone(),
+    open_session_with(
+        st,
+        vault,
         Arc::new(move |ev: Event| {
             let _ = match &ev {
                 Event::Progress(p) => handle.emit("jobs", p),
                 Event::Changed { what } => handle.emit("changed", what),
             };
         }),
-    );
-    let info = vault.info().map_err(e)?;
-    // Mark the vault folder as in use before the session becomes visible.
+    )
+}
+
+/// The unlock path without a window: `events` receives the worker's events. Tests use it to run
+/// the real lock/unlock code from many threads (`tests::lock_unlock_and_auto_lock_race_safely`).
+fn open_session_with(st: &AppState, vault: Vault, events: Arc<dyn Fn(Event) + Send + Sync>) -> Res<VaultInfo> {
+    let _t = st.transition.lock().map_err(e)?;
+    st.lock_inner();
+    st.wait_retired();
+    // Fresh activity before the session becomes visible, so auto-lock never sees an old idle time.
+    if let Ok(mut t) = st.last_activity.lock() {
+        *t = Instant::now();
+    }
+    let vault = Arc::new(vault);
+    // Mark the vault folder as in use before the worker can write to it.
     let lease = dossier_core::lease::Guard::acquire(vault.dir()).ok();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let jobs = Jobs::start(vault.clone(), events);
+    let info = vault.info().map_err(e)?;
+    if let Ok(mut c) = CANCEL.lock() {
+        *c = Some(cancel.clone());
+    }
     if let Ok(mut m) = st.mcp.write() {
         *m = Some(vault.clone());
     }
-    *st.session.write().map_err(e)? = Some(Session { vault, jobs, lease });
+    *st.session.write().map_err(e)? = Some(Session { vault, jobs, cancel, lease });
     Ok(info)
 }
 
@@ -178,12 +239,17 @@ async fn vault_unlock(app: AppHandle, st: State<'_, AppState>, path: String, sec
     open_session(&app, &st, vault)
 }
 
+/// Async, so waiting for `transition` (an unlock in progress) never blocks the UI thread. The
+/// worker is joined after "locked" is sent, on the teardown thread.
 #[tauri::command]
-fn vault_lock(app: AppHandle, st: State<AppState>) {
-    st.lock();
+async fn vault_lock(app: AppHandle) -> Res<()> {
+    let a = app.clone();
+    tauri::async_runtime::spawn_blocking(move || a.state::<AppState>().lock()).await.map_err(e)?;
     let _ = app.emit("locked", ());
+    Ok(())
 }
 
+/// `current` is the passphrase or the recovery key.
 #[tauri::command]
 async fn vault_change_passphrase(st: State<'_, AppState>, current: String, new: String) -> Res<()> {
     let (current, new) = (zeroize::Zeroizing::new(current), zeroize::Zeroizing::new(new));
@@ -191,11 +257,55 @@ async fn vault_change_passphrase(st: State<'_, AppState>, current: String, new: 
     blocking(move || v.change_passphrase(&current, &new)).await
 }
 
+/// Replace the data key (`dossier_core::rotate`): close the session, rotate, open again with
+/// the new passphrase. Returns the new recovery key. `current` is the passphrase or recovery key.
+#[tauri::command]
+async fn vault_rotate_key(app: AppHandle, st: State<'_, AppState>, current: String, new: String) -> Res<String> {
+    let (current, new) = (zeroize::Zeroizing::new(current), zeroize::Zeroizing::new(new));
+    let dir = st.vault()?.dir().to_path_buf();
+    // Refuse a wrong secret or a short passphrase before the vault closes.
+    {
+        let (d, c) = (dir.clone(), current.clone());
+        blocking(move || dossier_core::rotate::unwrap_either(&dossier_core::keyfile::KeyFile::load(&d)?, &c).map(|_| ())).await?;
+    }
+    if new.chars().count() < 8 {
+        return Err("invalid input: the passphrase must have 8 or more characters".into());
+    }
+    // The rotation needs the index to itself: lock and wait for the worker to stop.
+    let a = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let st = a.state::<AppState>();
+        let _t = st.transition.lock();
+        st.lock_inner();
+        st.wait_retired();
+    })
+    .await
+    .map_err(e)?;
+    let (d, c, n) = (dir.clone(), current.clone(), new.clone());
+    let rotated = blocking(move || dossier_core::rotate::rotate(&d, &c, &n)).await;
+    // Open again: with the new passphrase if the rotation committed, else with the old secret.
+    let reopened = blocking(move || {
+        Vault::unlock_checked(&dir, &new, false, true).or_else(|_| Vault::unlock_checked(&dir, &current, false, true)).or_else(|_| Vault::unlock_checked(&dir, &current, true, true))
+    })
+    .await
+    .and_then(|v| open_session(&app, &st, v));
+    if reopened.is_err() {
+        let _ = app.emit("locked", ());
+    }
+    let _ = app.emit("changed", "documents");
+    rotated
+}
+
 /* Documents --------------------------------------------------------- */
 
+/// The AI for a command. Its calls give up when the vault locks (the session's cancel flag).
 fn ai_for(v: &Vault) -> Option<Ai> {
     let cfg = dossier_core::jobs::ai_config(v);
-    cfg.enabled.then(|| Ai::new(cfg).ok()).flatten()
+    let ai = cfg.enabled.then(|| Ai::new(cfg).ok()).flatten()?;
+    Some(match CANCEL.lock().ok().and_then(|c| c.clone()) {
+        Some(flag) => ai.with_cancel(flag),
+        None => ai,
+    })
 }
 
 #[tauri::command]
@@ -248,7 +358,11 @@ async fn doc_reanalyze(st: State<'_, AppState>, id: String) -> Res<()> {
 #[tauri::command]
 async fn doc_save_original(st: State<'_, AppState>, id: String, path: String) -> Res<()> {
     let v = st.vault()?;
-    blocking(move || dossier_core::export::save_original(&v, &id, Path::new(&path))).await
+    blocking(move || {
+        dossier_core::vault::check_user_path(Path::new(&path))?;
+        dossier_core::export::save_original(&v, &id, Path::new(&path))
+    })
+    .await
 }
 
 #[tauri::command]
@@ -307,7 +421,13 @@ async fn inbox_bulk(app: AppHandle, st: State<'_, AppState>, ids: Vec<String>, a
 #[tauri::command]
 async fn add_files(st: State<'_, AppState>, paths: Vec<String>) -> Res<usize> {
     let v = st.vault()?;
-    let n = blocking(move || dossier_core::inbox::add_files(&v, &paths)).await?;
+    let n = blocking(move || {
+        for p in &paths {
+            dossier_core::vault::check_user_path(Path::new(p))?;
+        }
+        dossier_core::inbox::add_files(&v, &paths)
+    })
+    .await?;
     st.with_jobs(|j| j.wake());
     Ok(n)
 }
@@ -497,18 +617,9 @@ fn start_auto_lock(app: AppHandle) {
             if minutes == 0 {
                 continue;
             }
-            // Decide and lock under `transition`, so an unlock cannot slip in between.
-            let locked_now = {
-                let Ok(_t) = st.transition.lock() else { continue };
-                let unlocked = st.session.read().map(|s| s.is_some()).unwrap_or(false);
-                let idle = st.last_activity.lock().map(|t| t.elapsed()).unwrap_or_default();
-                let lock = unlocked && idle > Duration::from_secs(u64::from(minutes) * 60);
-                if lock {
-                    st.lock_inner();
-                }
-                lock
-            };
-            if locked_now {
+            // Decide and lock under `transition`, so an unlock cannot slip in between. The
+            // worker is joined after "locked" is sent, on the teardown thread.
+            if st.auto_lock_tick(Duration::from_secs(u64::from(minutes) * 60)) {
                 let _ = app.emit("locked", ());
             }
         }
@@ -546,6 +657,7 @@ pub fn run() {
                 workspaces: Mutex::new(Workspaces::load(&dir)),
                 last_activity: Mutex::new(Instant::now()),
                 transition: Mutex::new(()),
+                retiring: Mutex::new(Vec::new()),
             });
             start_mcp(app.handle());
             start_auto_lock(app.handle().clone());
@@ -553,7 +665,11 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::Destroyed = event {
-                window.state::<AppState>().lock();
+                // Closing: lock, then wait for the teardown so the in-use marker is removed
+                // and the keys are wiped before the process ends.
+                let st = window.state::<AppState>();
+                st.lock();
+                st.wait_retired();
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -566,6 +682,7 @@ pub fn run() {
             vault_unlock,
             vault_lock,
             vault_change_passphrase,
+            vault_rotate_key,
             docs_list,
             doc_get,
             facets,
@@ -616,4 +733,107 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running Dossier");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn state(dir: &Path) -> AppState {
+        AppState {
+            session: RwLock::new(None),
+            mcp: Arc::new(RwLock::new(None)),
+            mcp_error: Mutex::new(None),
+            workspaces: Mutex::new(Workspaces::load(dir)),
+            last_activity: Mutex::new(Instant::now()),
+            transition: Mutex::new(()),
+            retiring: Mutex::new(Vec::new()),
+        }
+    }
+
+    /// Only real input (`touch`) and an unlock count as activity: a command (the store
+    /// refetching facets after a worker event, a poll) must not keep the vault from auto-locking.
+    #[test]
+    fn commands_do_not_count_as_activity() {
+        let st = state(&std::env::temp_dir().join("dossier-test-no-config"));
+        let old = Instant::now() - Duration::from_secs(3600);
+        *st.last_activity.lock().unwrap() = old;
+        let _ = st.vault();
+        assert_eq!(*st.last_activity.lock().unwrap(), old, "a command refreshed last_activity");
+    }
+
+    /// Conformance check of the model in `formal/models/src/session.rs` against the real code:
+    /// unlock, Lock and the auto-lock decision run from three threads on one vault for many
+    /// rounds, while a checker, holding `transition` (so no transition is half done), asserts
+    /// S1 (session and MCP handle are set together) and S4 (an unlocked vault has its in-use
+    /// marker: an old teardown never removes the new session's lease). At the end the vault is
+    /// locked, every teardown has finished and the marker is gone. Limits: it samples real
+    /// timing, so it is a smoke test, not a proof; removing `wait_retired()` from the unlock path
+    /// was NOT caught by it (the window is a few milliseconds). S4 rests on the model check.
+    #[test]
+    fn lock_unlock_and_auto_lock_race_safely() {
+        use std::sync::atomic::AtomicUsize;
+        let root = std::env::temp_dir().join(format!("dossier-race-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dir = root.join("vault");
+        let pass = "orange river quiet lamp";
+        drop(Vault::create(&dir, "Race", pass).expect("create"));
+        let st = Arc::new(state(&root.join("config")));
+        let marker = dir.join(dossier_core::lease::FILE_NAME);
+        let done = Arc::new(AtomicBool::new(false));
+        let (unlocks, locks, auto_locks, checks) = (AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0));
+        let quiet: dossier_core::jobs::Notify = Arc::new(|_| {});
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                for _ in 0..12 {
+                    let v = Vault::unlock(&dir, pass).expect("unlock");
+                    open_session_with(&st, v, quiet.clone()).expect("open session");
+                    unlocks.fetch_add(1, Ordering::SeqCst);
+                }
+                done.store(true, Ordering::SeqCst);
+            });
+            s.spawn(|| {
+                while !done.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(if locks.load(Ordering::SeqCst) % 2 == 0 { 37 } else { 400 }));
+                    st.lock();
+                    locks.fetch_add(1, Ordering::SeqCst);
+                }
+            });
+            s.spawn(|| {
+                while !done.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(23));
+                    // Pretend the user has been away, so the tick really decides to lock.
+                    if let Ok(mut t) = st.last_activity.lock() {
+                        *t = Instant::now() - Duration::from_secs(3600);
+                    }
+                    if st.auto_lock_tick(Duration::from_secs(60)) {
+                        auto_locks.fetch_add(1, Ordering::SeqCst);
+                    }
+                }
+            });
+            s.spawn(|| {
+                while !done.load(Ordering::SeqCst) {
+                    {
+                        let _t = st.transition.lock().unwrap();
+                        let session = st.session.read().unwrap().is_some();
+                        let mcp = st.mcp.read().unwrap().is_some();
+                        assert_eq!(session, mcp, "S1: session and MCP handle out of step");
+                        if session {
+                            assert!(marker.exists(), "S4: an unlocked vault lost its in-use marker");
+                        }
+                    }
+                    checks.fetch_add(1, Ordering::SeqCst);
+                    std::thread::sleep(Duration::from_millis(3));
+                }
+            });
+        });
+        st.lock();
+        st.wait_retired();
+        assert!(st.session.read().unwrap().is_none() && st.mcp.read().unwrap().is_none());
+        assert!(!marker.exists(), "the in-use marker outlived the lock");
+        let (u, l, a, c) = (unlocks.into_inner(), locks.into_inner(), auto_locks.into_inner(), checks.into_inner());
+        println!("unlocks {u}, locks {l}, auto-locks {a}, checks {c}");
+        assert!(u == 12 && l > 0 && a > 0 && c > 50, "the race did not exercise every path");
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

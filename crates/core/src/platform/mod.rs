@@ -129,8 +129,9 @@ pub fn ocr_quick(bmp: &Bitmap) -> Result<OcrText> {
 }
 
 /// Windows OCR, with Tesseract for Thai when Windows has no Thai OCR pack. Windows OCR without
-/// Thai turns a Thai page into short Latin fragments; Tesseract's result is kept only when it
-/// really reads as Thai.
+/// Thai skips the Thai lines and keeps the Latin ones (the fixtures' Thai ID card reads as clean
+/// English), so the text alone cannot tell: Tesseract (eng+tha) also reads the page, and its
+/// result is kept when at least a fifth of its letters are Thai.
 #[cfg(windows)]
 fn windows_ocr(bmp: &Bitmap, langs: &[&str]) -> Result<OcrText> {
     let native = windows::ocr_languages();
@@ -142,7 +143,7 @@ fn windows_ocr(bmp: &Bitmap, langs: &[&str]) -> Result<OcrText> {
     let mut read = if wanted.is_empty() { OcrText::default() } else { windows::ocr_with(bmp, &wanted)? };
     let thai_wanted = langs.is_empty() || langs.iter().any(|l| l.starts_with("th"));
     let thai_native = native.iter().any(|l| l.starts_with("th"));
-    if thai_wanted && !thai_native && (wanted.is_empty() || thai_missed(&read.text)) {
+    if thai_wanted && !thai_native {
         let (w, h, rgb) = windows::rgb(bmp)?;
         if let Ok(t) = tesseract::ocr_rgb(w, h, &rgb, &["en", "th"])
             && thai_share(&t.text) >= 0.2
@@ -151,14 +152,6 @@ fn windows_ocr(bmp: &Bitmap, langs: &[&str]) -> Result<OcrText> {
         }
     }
     Ok(read)
-}
-
-/// Could this Windows OCR text (read without a Thai pack) be a Thai page read as Latin? Such
-/// text is mostly fragments: few of its letters are in real words.
-#[cfg(windows)]
-fn thai_missed(text: &str) -> bool {
-    let letters = text.chars().filter(|c| c.is_alphanumeric()).count();
-    letters < 40 || (word_letters(text) as f64) < letters as f64 * 0.75
 }
 
 /// Letters in word-like tokens (3 or more letters or digits).

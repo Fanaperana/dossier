@@ -1,7 +1,8 @@
 import { CircleAlert, CircleCheck, LoaderCircle, Monitor, Moon, Sun } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { BackupCard } from '@/components/backup';
-import { Button, Field, Input, Pill, Select, Switch } from '@/components/ui';
+import { RecoveryKeyBox } from '@/components/secret';
+import { Button, Dialog, Field, Input, Pill, Select, Switch } from '@/components/ui';
 import { api, type AiConfig, type AiStatus, type AppSettings, type AuditEntry } from '@/lib/api';
 import { useApp } from '@/lib/store';
 import { setTheme, storedTheme, type Theme } from '@/lib/theme';
@@ -58,6 +59,9 @@ export function SettingsPage() {
   const [checking, setChecking] = useState(false);
   const [theme, setThemeState] = useState<Theme>(storedTheme());
   const [pw, setPw] = useState({ current: '', next: '', again: '' });
+  const [pwBusy, setPwBusy] = useState(false);
+  const [rotate, setRotate] = useState(false);
+  const [newKey, setNewKey] = useState<string | null>(null);
 
   const check = async () => {
     setChecking(true);
@@ -195,32 +199,66 @@ export function SettingsPage() {
               </Select>
             </Row>
             <form
-              className="grid grid-cols-[1fr_1fr_1fr_auto] items-end gap-2 border-t border-border pt-3"
+              className="space-y-2 border-t border-border pt-3"
               onSubmit={async (e) => {
                 e.preventDefault();
                 if (pw.next !== pw.again) return toast('The new passphrases are not the same.', 'error');
+                setPwBusy(true);
                 try {
-                  await api.changePassphrase(pw.current, pw.next);
+                  if (rotate) {
+                    setNewKey(await api.rotateKey(pw.current, pw.next));
+                  } else {
+                    await api.changePassphrase(pw.current, pw.next);
+                    toast('Passphrase changed. Your recovery key still works.');
+                  }
                   setPw({ current: '', next: '', again: '' });
-                  toast('Passphrase changed. Your recovery key still works.');
                 } catch (err) {
                   toast(message(err), 'error');
+                } finally {
+                  setPwBusy(false);
                 }
               }}
             >
-              <Field label="Current passphrase">
-                <Input type="password" value={pw.current} onChange={(e) => setPw({ ...pw, current: e.target.value })} />
-              </Field>
-              <Field label="New passphrase">
-                <Input type="password" value={pw.next} onChange={(e) => setPw({ ...pw, next: e.target.value })} />
-              </Field>
-              <Field label="New, again">
-                <Input type="password" value={pw.again} onChange={(e) => setPw({ ...pw, again: e.target.value })} />
-              </Field>
-              <Button type="submit" size="md" disabled={!pw.current || pw.next.length < 8}>
-                Change
-              </Button>
+              <div className="grid grid-cols-[1fr_1fr_1fr_auto] items-end gap-2">
+                <Field label="Current passphrase or recovery key">
+                  <Input type="password" value={pw.current} onChange={(e) => setPw({ ...pw, current: e.target.value })} />
+                </Field>
+                <Field label="New passphrase">
+                  <Input type="password" value={pw.next} onChange={(e) => setPw({ ...pw, next: e.target.value })} />
+                </Field>
+                <Field label="New, again">
+                  <Input type="password" value={pw.again} onChange={(e) => setPw({ ...pw, again: e.target.value })} />
+                </Field>
+                <Button type="submit" size="md" disabled={!pw.current || pw.next.length < 8 || pwBusy}>
+                  {pwBusy && <LoaderCircle className="animate-spin" />} Change
+                </Button>
+              </div>
+              <label className="flex items-start gap-2 text-[12.5px]">
+                <input type="checkbox" checked={rotate} onChange={(e) => setRotate(e.target.checked)} className="mt-0.5 size-4 accent-[var(--signal)]" />
+                <span>
+                  Also replace the data key (use this if the old passphrase may be known to someone). Every file is encrypted again, you get a new recovery key, the old one stops working, and access tokens are
+                  revoked. It takes about as long as a backup; the vault closes and reopens.
+                </span>
+              </label>
+              {!rotate && (
+                <p className="text-[12px] text-faint">
+                  A passphrase change alone keeps the same data key: an old copy of this vault (a backup, a synced folder's history) still opens with the old passphrase, and so does its copy of today's files. Tick the box above to stop that.
+                </p>
+              )}
             </form>
+            <Dialog open={!!newKey} onOpenChange={() => {}} title="Your new recovery key" description="The data key was replaced. Your old recovery key no longer works: this one is shown only now." width={440}>
+              {newKey && (
+                <div className="space-y-3">
+                  <RecoveryKeyBox value={newKey} />
+                  <p className="text-[12px] text-muted-foreground">Backups made before today still open with the old passphrase and old recovery key: make a new backup and delete the old ones.</p>
+                  <div className="flex justify-end">
+                    <Button variant="primary" onClick={() => setNewKey(null)}>
+                      I wrote it down
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </Dialog>
           </Card>
         )}
 

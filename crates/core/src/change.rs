@@ -167,6 +167,7 @@ pub fn apply(vault: &Vault, actor: &Actor, change: Change) -> Result<Value> {
             json!({})
         }
         Change::AddSource { path } => {
+            crate::vault::check_user_path(std::path::Path::new(&path))?;
             crate::scan::add_source(vault, &path)?;
             json!({})
         }

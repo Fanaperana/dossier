@@ -401,6 +401,8 @@ export const api = {
   unlock: (path: string, secret: string, recovery: boolean, force = false) => invoke<VaultInfo>('vault_unlock', { path, secret, recovery, force }),
   lock: () => invoke<void>('vault_lock'),
   changePassphrase: (current: string, next: string) => invoke<void>('vault_change_passphrase', { current, new: next }),
+  /** Replace the data key; `current` is the passphrase or the recovery key. Returns the new recovery key. */
+  rotateKey: (current: string, next: string) => invoke<string>('vault_rotate_key', { current, new: next }),
 
   docs: (filter: DocFilter) => invoke<DocSummary[]>('docs_list', { filter }),
   doc: (id: string) => invoke<DocDetail>('doc_get', { id }),

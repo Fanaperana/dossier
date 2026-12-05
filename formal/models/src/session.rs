@@ -5,7 +5,12 @@
 //! - **L**: the user pressing Lock (`vault_lock` → `AppState::lock`),
 //! - **A**: the auto-lock thread, after the user sat idle on the lock screen,
 //! - **P**: a decrypted-file request (`protocol.rs`, reads `session`),
-//! - **M**: an MCP request (`crates/mcp`, reads the `mcp` handle).
+//! - **M**: an MCP request (`crates/mcp`, reads the `mcp` handle),
+//! - **R**: the teardown thread a lock starts (`AppState::retire`): it joins the stopped worker
+//!   and then drops the vault's in-use lease, after "locked" is already shown.
+//!
+//! Activity: only an unlock (`fresh`) and real input (`touch`, not modelled: it only makes the
+//! idle time shorter) refresh `last_activity`; commands do not (`AppState::vault`).
 //!
 //! Invariants:
 //! - **S1 consistent**: whenever no lock/unlock is in progress, the app shows Locked exactly
@@ -15,6 +20,9 @@
 //!   idle time was measured.
 //! - **S3 nothing new after lock**: a request that starts after the app shows Locked (and no
 //!   unlock is in progress) gets no data.
+//! - **S4 one worker, under the lease**: never two workers on the vault at once (a new one
+//!   while the old one is still stopping), and no worker, running or stopping, without the
+//!   in-use lease (the old teardown must not remove the lease of a new session).
 
 use crate::checker::Model;
 
@@ -32,6 +40,14 @@ pub struct State {
     pub session: Option<u8>,
     pub mcp: Option<u8>,
     pub worker: Option<u8>,
+    /// A worker told to stop but not joined yet (fixed design: the join runs after Locked).
+    pub stopping: Option<u8>,
+    /// The vault's in-use lease file exists.
+    pub lease: bool,
+    /// R: 0 nothing to tear down, 1 join the stopping worker, 2 drop the lease.
+    pub r: u8,
+    /// The user unlocked a second time after a lock, so lock-then-unlock is covered.
+    pub again: bool,
     pub ui: Ui,
     /// `last_activity` is fresh (set by an unlock) or stale (idle on the lock screen).
     pub fresh: bool,
@@ -56,6 +72,15 @@ pub struct State {
 
 pub struct Session {
     pub fixed: bool,
+    /// Fixed design only: an unlock waits for the previous session's teardown to finish.
+    pub wait_teardown: bool,
+}
+
+impl Session {
+    /// The design in `src-tauri/src/lib.rs`.
+    pub const FIXED: Session = Session { fixed: true, wait_teardown: true };
+    /// The code before the `transition` mutex.
+    pub const ORIGINAL: Session = Session { fixed: false, wait_teardown: false };
 }
 
 const DONE: u8 = 99;
@@ -74,6 +99,10 @@ impl Model for Session {
             session: None,
             mcp: None,
             worker: None,
+            stopping: None,
+            lease: false,
+            r: 0,
+            again: false,
             ui: Ui::Locked,
             fresh: false,
             mutex: None,
@@ -102,21 +131,27 @@ impl Model for Session {
         const V: u8 = 1; // the vault being unlocked
 
         // U: open_session. Original order: worker, mcp, session, then last_activity.
-        // Fixed order (under the mutex): last_activity, worker, mcp, session.
+        // Fixed order (under the mutex): wait for the old teardown, last_activity, lease,
+        // worker, mcp, session.
         match (s.u, self.fixed) {
-            (0, false) => push("U start worker", State { u: 1, worker: Some(V), ..s.clone() }),
+            (0, false) => push("U start worker", State { u: 1, worker: Some(V), lease: true, ..s.clone() }),
             (1, false) => push("U mcp = vault", State { u: 2, mcp: Some(V), ..s.clone() }),
             (2, false) => push("U session = vault", State { u: 3, session: Some(V), ..s.clone() }),
             (3, false) => push("U last_activity = now", State { u: DONE, fresh: true, ui: Ui::Unlocked, ..s.clone() }),
             (0, true) if s.mutex.is_none() => push("U take mutex", State { u: 1, mutex: Some('U'), ..s.clone() }),
-            (1, true) => push("U last_activity = now", State { u: 2, fresh: true, ..s.clone() }),
-            (2, true) => push("U start worker", State { u: 3, worker: Some(V), ..s.clone() }),
-            (3, true) => push("U mcp = vault", State { u: 4, mcp: Some(V), ..s.clone() }),
-            (4, true) => push("U session = vault, release", State { u: DONE, session: Some(V), ui: Ui::Unlocked, mutex: None, ..s.clone() }),
+            (1, true) if !self.wait_teardown || s.r == 0 => push("U old teardown done", State { u: 2, ..s.clone() }),
+            (2, true) => push("U last_activity = now", State { u: 3, fresh: true, ..s.clone() }),
+            (3, true) => push("U take lease", State { u: 4, lease: true, ..s.clone() }),
+            (4, true) => push("U start worker", State { u: 5, worker: Some(V), ..s.clone() }),
+            (5, true) => push("U mcp = vault", State { u: 6, mcp: Some(V), ..s.clone() }),
+            (6, true) => push("U session = vault, release", State { u: DONE, session: Some(V), ui: Ui::Unlocked, mutex: None, ..s.clone() }),
+            // Back on the lock screen, the user unlocks once more.
+            (DONE, _) if !s.again && s.ui == Ui::Locked => push("U unlock again", State { u: 0, again: true, ..s.clone() }),
             _ => {}
         }
 
         // L: AppState::lock — mcp = None; old = session.take(); old.jobs.stop().
+        // Fixed: the worker is only told to stop; R joins it after Locked is shown.
         let lock_steps = |s: &State, pc: u8, who: char| -> Option<(&'static str, State)> {
             let me = who;
             let (taken, set_pc): (Option<u8>, SetPc) = if who == 'L' {
@@ -147,11 +182,16 @@ impl Model for Session {
                 }
                 12 => {
                     let t = n.session.take();
+                    if self.fixed && t.is_some() && n.worker == t {
+                        // signal_stop: the worker stops at its next check; R joins it.
+                        n.stopping = n.worker.take();
+                        n.r = 1;
+                    }
                     set_pc(&mut n, 13, t);
                     Some(("session.take()", n))
                 }
                 13 => {
-                    if taken.is_some() && n.worker == taken {
+                    if !self.fixed && taken.is_some() && n.worker == taken {
                         n.worker = None;
                     }
                     n.ui = Ui::Locked;
@@ -207,6 +247,13 @@ impl Model for Session {
             _ => {}
         }
 
+        // R: the teardown thread: join the stopped worker, then drop the lease.
+        match s.r {
+            1 => push("R join worker", State { r: 2, stopping: None, ..s.clone() }),
+            2 => push("R drop lease", State { r: 0, lease: false, ..s.clone() }),
+            _ => {}
+        }
+
         // P: protocol request reads the session; M: MCP request reads the mcp handle.
         let quiet_locked = s.ui == Ui::Locked && !s.busy();
         if s.p == 0 {
@@ -239,6 +286,9 @@ impl Model for Session {
         if s.leaked {
             broken.push("S3 nothing new after lock");
         }
+        if (s.worker.is_some() && s.stopping.is_some()) || ((s.worker.is_some() || s.stopping.is_some()) && !s.lease) {
+            broken.push("S4 one worker, under the lease");
+        }
         broken
     }
 }
@@ -250,7 +300,7 @@ mod tests {
 
     #[test]
     fn original_code_has_both_races() {
-        let r = run(&Session { fixed: false });
+        let r = run(&Session::ORIGINAL);
         let (broken, trace) = r.violation.expect("the checker must find the race in the original code");
         println!("{} states; broken {broken:?}\n{}", r.states, show(&trace));
         assert!(broken.contains(&"S1 consistent") || broken.contains(&"S2 no stale auto-lock"));
@@ -259,7 +309,7 @@ mod tests {
     #[test]
     fn stale_auto_lock_is_found_on_its_own() {
         // Same model without the Lock button: only the auto-lock race remains.
-        let r = run(&NoButton(Session { fixed: false }));
+        let r = run(&NoButton(Session::ORIGINAL));
         let (broken, trace) = r.violation.expect("stale auto-lock must be found");
         println!("{}", show(&trace));
         assert!(broken.contains(&"S2 no stale auto-lock"));
@@ -269,7 +319,7 @@ mod tests {
     fn lock_racing_unlock_is_found_on_its_own() {
         // Same model without the auto-lock thread: the Lock-vs-Unlock race remains (S1, and
         // with it an MCP request that is served while the app shows Locked: S3).
-        let r = run(&NoAuto(Session { fixed: false }));
+        let r = run(&NoAuto(Session::ORIGINAL));
         let (broken, trace) = r.violation.expect("lock/unlock race must be found");
         println!("{}", show(&trace));
         assert!(broken.contains(&"S1 consistent") || broken.contains(&"S3 nothing new after lock"));
@@ -291,12 +341,22 @@ mod tests {
 
     #[test]
     fn fixed_design_holds_in_every_state() {
-        let r = run(&Session { fixed: true });
+        let r = run(&Session::FIXED);
         if let Some((broken, trace)) = &r.violation {
             panic!("{broken:?}\n{}", show(trace));
         }
         println!("fixed session model: {} states, depth {}, all invariants hold", r.states, r.max_depth);
         assert!(r.states > 100);
+    }
+
+    /// Lock shows Locked before the worker is joined; an unlock that does not wait for that
+    /// teardown starts a second worker, and the old teardown removes the new session's lease.
+    #[test]
+    fn unlock_without_waiting_for_the_teardown_is_found() {
+        let r = run(&Session { fixed: true, wait_teardown: false });
+        let (broken, trace) = r.violation.expect("the missing wait must be found");
+        println!("{}", show(&trace));
+        assert!(broken.contains(&"S4 one worker, under the lease"));
     }
 
     /// The session model with the Lock button never pressed.

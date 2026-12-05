@@ -3,7 +3,8 @@
 
 use std::collections::BTreeMap;
 use std::net::{TcpStream, ToSocketAddrs};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use base64::Engine;
@@ -75,9 +76,16 @@ pub struct AiStatus {
     pub error: Option<String>,
 }
 
+/// What an AI call returns when it was cancelled (the vault locked while it ran).
+pub const CANCELLED: &str = "the vault locked while the AI was working";
+/// The longest one AI call may take. A cold 8B vision model on a slow PC answers within this.
+const TIMEOUT: Duration = Duration::from_secs(120);
+
 pub struct Ai {
     cfg: AiConfig,
     agent: ureq::Agent,
+    /// When set and raised, calls return [`CANCELLED`] within 100 ms instead of waiting for Ollama.
+    cancel: Option<Arc<AtomicBool>>,
 }
 
 /// Is this URL on the local machine? Only loopback hosts are accepted.
@@ -91,12 +99,23 @@ impl Ai {
             return Err(Error::Invalid("the AI address must be on this PC (http://127.0.0.1 or http://localhost)".into()));
         }
         let agent = ureq::Agent::config_builder()
-            .timeout_global(Some(Duration::from_secs(300)))
+            // Only the loopback address checked above: no proxy from HTTP(S)_PROXY / ALL_PROXY
+            // (ureq reads them by default) and no redirect, either of which could send a
+            // document to another host.
+            .proxy(None)
+            .max_redirects(0)
+            .timeout_global(Some(TIMEOUT))
             .timeout_connect(Some(Duration::from_secs(2)))
             .http_status_as_error(false)
             .build()
             .into();
-        Ok(Ai { cfg, agent })
+        Ok(Ai { cfg, agent, cancel: None })
+    }
+
+    /// Make every call of this handle give up (with [`CANCELLED`]) once `flag` is raised.
+    pub fn with_cancel(mut self, flag: Arc<AtomicBool>) -> Ai {
+        self.cancel = Some(flag);
+        self
     }
 
     pub fn config(&self) -> &AiConfig {
@@ -122,7 +141,31 @@ impl Ai {
         ok
     }
 
+    /// A call that can be cancelled: the HTTP request runs on a helper thread and this one
+    /// checks the cancel flag every 100 ms. A cancelled request is left to finish on its own
+    /// (within [`TIMEOUT`]); it holds only its request, not the vault or its keys.
     pub(crate) fn post(&self, path: &str, body: &Value) -> Result<Value> {
+        let Some(cancel) = &self.cancel else { return self.post_now(path, body) };
+        if cancel.load(Ordering::SeqCst) {
+            return Err(Error::Ai(CANCELLED.into()));
+        }
+        let (tx, rx) = mpsc::channel();
+        let me = Ai { cfg: self.cfg.clone(), agent: self.agent.clone(), cancel: None };
+        let (path, body) = (path.to_string(), body.clone());
+        std::thread::Builder::new().name("dossier-ai".into()).spawn(move || {
+            let _ = tx.send(me.post_now(&path, &body));
+        })?;
+        loop {
+            match rx.recv_timeout(Duration::from_millis(100)) {
+                Ok(r) => return r,
+                Err(mpsc::RecvTimeoutError::Disconnected) => return Err(Error::Ai("the AI request stopped".into())),
+                Err(mpsc::RecvTimeoutError::Timeout) if cancel.load(Ordering::SeqCst) => return Err(Error::Ai(CANCELLED.into())),
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+            }
+        }
+    }
+
+    fn post_now(&self, path: &str, body: &Value) -> Result<Value> {
         let url = format!("{}{}", self.cfg.url.trim_end_matches('/'), path);
         let mut resp = self.agent.post(&url).send_json(body).map_err(|e| {
             // (A closed port on Windows is refused only after about 2 s: that is a connect timeout.)
@@ -133,6 +176,9 @@ impl Ai {
             Error::Ai(format!("no answer from Ollama at {}: {e}", self.cfg.url))
         })?;
         let status = resp.status().as_u16();
+        if (300..400).contains(&status) {
+            return Err(Error::Ai(format!("Ollama at {} answered with a redirect, which is not followed. Check the address.", self.cfg.url)));
+        }
         let v: Value = resp.body_mut().read_json().map_err(|e| Error::Ai(format!("bad reply from Ollama: {e}")))?;
         if status >= 400 {
             return Err(Error::Ai(v.get("error").and_then(Value::as_str).unwrap_or("request failed").to_string()));
@@ -403,6 +449,36 @@ mod tests {
         assert!(t.elapsed() < Duration::from_millis(50), "cached check took {:?}", t.elapsed());
         // A call that needs the AI says so in the same plain words.
         assert!(ai.embed("passport", true).unwrap_err().to_string().contains(NOT_RUNNING));
+    }
+
+    /// A loopback server that answers every request with `reply` and counts the requests.
+    fn server(reply: String) -> (u16, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        use std::io::{Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let h = hits.clone();
+        std::thread::spawn(move || {
+            for mut s in l.incoming().flatten() {
+                h.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let _ = s.read(&mut [0u8; 8192]);
+                let _ = s.write_all(reply.as_bytes());
+            }
+        });
+        (port, hits)
+    }
+
+    #[test]
+    fn redirects_are_not_followed() {
+        let body = r#"{"embeddings":[[0.5]]}"#;
+        let (target, target_hits) = server(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()));
+        // 307 keeps the method, so the POST with the document would be sent on.
+        let (redir, _) = server(format!("HTTP/1.1 307 Temporary Redirect\r\nLocation: http://127.0.0.1:{target}/api/embed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"));
+        let ai = Ai::new(AiConfig { url: format!("http://127.0.0.1:{redir}"), ..Default::default() }).unwrap();
+        assert!(ai.embed("passport", true).is_err());
+        assert!(!ai.status().reachable, "a redirect is not Ollama");
+        assert_eq!(target_hits.load(std::sync::atomic::Ordering::SeqCst), 0, "the AI client followed a redirect");
+        assert!(ai.agent.config().proxy().is_none());
     }
 
     #[test]

@@ -169,6 +169,34 @@ mod tests {
         assert!(render_page(&pdf, 1, 100, None).is_err());
     }
 
+    /// AES-256 (PDF 2.0, revision 6): the Windows renderer cannot open these at all.
+    #[test]
+    fn an_aes256_pdf_opens_with_its_password() {
+        use lopdf::encryption::crypt_filters::{Aes256CryptFilter, CryptFilter};
+        let mut doc = lopdf::Document::load_mem(&crate::locked_pdf::tests::bill_pdf(false)).unwrap();
+        let filter: std::sync::Arc<dyn CryptFilter> = std::sync::Arc::new(Aes256CryptFilter);
+        let state = lopdf::EncryptionState::try_from(lopdf::EncryptionVersion::V5 {
+            encrypt_metadata: true,
+            crypt_filters: std::collections::BTreeMap::from([(b"StdCF".to_vec(), filter)]),
+            file_encryption_key: &[7u8; 32],
+            stream_filter: b"StdCF".to_vec(),
+            string_filter: b"StdCF".to_vec(),
+            owner_password: "owner-aes",
+            user_password: "user-aes",
+            permissions: lopdf::Permissions::all(),
+        })
+        .unwrap();
+        doc.encrypt(&state).unwrap();
+        let mut pdf = Vec::new();
+        doc.save_to(&mut pdf).unwrap();
+        assert!(matches!(page_count(&pdf, None), Err(Error::NeedsPassword)));
+        assert!(matches!(page_count(&pdf, Some("guess")), Err(Error::WrongPassword)));
+        let r = render_page(&pdf, 0, 300, Some("user-aes")).unwrap();
+        assert!(r.bgra.as_chunks::<4>().0.iter().any(|p| p[0] < 80), "the text is drawn");
+        #[cfg(windows)]
+        assert!(super::super::windows::render_pdf_with(&pdf, Some("user-aes"), 300, 1).is_err(), "WinRT cannot open AES-256");
+    }
+
     #[test]
     fn a_locked_pdf_asks_for_its_password() {
         let pdf = crate::locked_pdf::tests::locked_pdf();

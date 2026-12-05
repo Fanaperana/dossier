@@ -86,6 +86,10 @@ pub fn replace_file(vault: &Vault, actor: &Actor, id: &str, bytes: Vec<u8>, note
     let thumb = ex.thumb.as_deref().map(|t| vault.blobs.put(t)).transpose()?;
     let view = ex.view.as_deref().map(|v| vault.blobs.put(v)).transpose()?;
     let conn = vault.conn()?;
+    // Under the index lock, write again any blob a concurrent delete removed (see `docs::delete`).
+    for data in [Some(&bytes), ex.thumb.as_ref(), ex.view.as_ref()].into_iter().flatten() {
+        vault.blobs.put(data)?;
+    }
     let tx = conn.unchecked_transaction()?;
     tx.execute(
         "INSERT INTO doc_versions(doc_id, blob, thumb, size, hash, note, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",

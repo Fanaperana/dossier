@@ -345,6 +345,11 @@ mod tests {
             eprintln!("skipped: Ollama is not running");
             return;
         }
+        // Ollama runs but cannot answer (model not pulled, out of memory): nothing to check here.
+        if let Err(e) = transcribe(&ai, &photo) {
+            eprintln!("skipped: {e}");
+            return;
+        }
         let mut thin = Extracted { text: "l ' i.".into(), page_images: vec![photo], method: "ocr", ..Default::default() };
         assert!(read_thin_photo(&ai, "JPG", &mut thin), "{}", thin.text);
         assert!(thin.text.contains("Northwind Electric"), "{}", thin.text);

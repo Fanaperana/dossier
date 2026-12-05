@@ -38,7 +38,8 @@ pub type Notify = Arc<dyn Fn(Event) + Send + Sync>;
 
 struct Shared {
     vault: Arc<Vault>,
-    stop: AtomicBool,
+    /// Raised by `signal_stop` (lock). Also cancels the worker's AI call in flight.
+    stop: Arc<AtomicBool>,
     paused: AtomicBool,
     sweep: AtomicBool,
     /// Set when the AI settings change, so the next step uses them instead of the cached handle.
@@ -73,7 +74,7 @@ impl Jobs {
     pub fn start(vault: Arc<Vault>, notify: Notify) -> Jobs {
         let shared = Arc::new(Shared {
             vault,
-            stop: AtomicBool::new(false),
+            stop: Arc::new(AtomicBool::new(false)),
             paused: AtomicBool::new(false),
             sweep: AtomicBool::new(false),
             ai_changed: AtomicBool::new(false),
@@ -127,10 +128,18 @@ impl Jobs {
         self.shared.progress.lock().map(|p| p.clone()).unwrap_or_default()
     }
 
-    /// Stop the worker and wait for it. Called before the vault locks.
-    pub fn stop(&self) {
+    /// Tell the worker to stop, without waiting: it stops at its next check, and an AI call
+    /// in flight returns at once. Lock calls this, shows Locked, then joins with [`Jobs::stop`]
+    /// off the UI thread.
+    pub fn signal_stop(&self) {
         self.shared.stop.store(true, Ordering::SeqCst);
         self.watch_stop.store(true, Ordering::SeqCst);
+        self.wake();
+    }
+
+    /// Stop the worker and wait for it.
+    pub fn stop(&self) {
+        self.signal_stop();
         if let Some(h) = self.watch_handle.lock().ok().and_then(|mut h| h.take()) {
             let _ = h.join();
         }
@@ -178,7 +187,7 @@ fn run(s: &Shared) {
         if changed || ai.as_ref().is_none_or(|(_, ok, _, t)| t.elapsed() > every(*ok)) {
             let cfg = ai_config(&s.vault);
             ai = if cfg.enabled {
-                Ai::new(cfg).ok().map(|a| {
+                Ai::new(cfg).ok().map(|a| a.with_cancel(s.stop.clone())).map(|a| {
                     let st = a.status();
                     let ok = st.reachable && (st.text_ready || st.vision_ready);
                     (a, ok, st.vision_ready, Instant::now())
@@ -230,6 +239,10 @@ fn run(s: &Shared) {
     }
 }
 
+fn stopping(s: &Shared) -> bool {
+    s.stop.load(Ordering::SeqCst)
+}
+
 fn wait(s: &Shared, d: Duration) {
     let Ok(guard) = s.wake.lock() else { return };
     let (mut g, _) = s.cv.wait_timeout_while(guard, d, |woken| !*woken).unwrap_or_else(|e| e.into_inner());
@@ -264,6 +277,11 @@ fn process_one(s: &Shared, ai: Option<(&Ai, bool)>) -> Result<bool> {
     });
     v.conn()?.execute("UPDATE candidates SET attempts = attempts + 1 WHERE id = ?1", [&id])?;
     let outcome = read_candidate(s, &id, &path, &name, &ext, explicit, ai);
+    if stopping(s) {
+        // Locked while this file was read: it stays queued, and the attempt does not count.
+        v.conn()?.execute("UPDATE candidates SET attempts = max(attempts - 1, 0) WHERE id = ?1 AND state = 'queued'", [&id])?;
+        return Ok(false);
+    }
     if let Err(e) = outcome {
         v.conn()?.execute("UPDATE candidates SET state = 'error', reason = ?2 WHERE id = ?1", params![id, e.to_string()])?;
     }
@@ -323,6 +341,8 @@ fn read_candidate(s: &Shared, id: &str, path: &str, name: &str, ext: &str, expli
         let use_vision = vision && Ai::needs_vision(&ex.text, ex.method == "ocr");
         match ai.understand(name, &ex.text, &ex.page_images, use_vision) {
             Ok(g) => guess = g,
+            // Cancelled by a lock: store nothing; the file stays queued.
+            Err(_) if stopping(s) => return Ok(()),
             Err(e) => set(s, |p| p.last_error = Some(e.to_string())),
         }
     }
@@ -346,9 +366,12 @@ fn read_candidate(s: &Shared, id: &str, path: &str, name: &str, ext: &str, expli
 #[allow(clippy::too_many_arguments)]
 fn store(v: &Vault, id: &str, hash: &str, ex: &crate::extract::Extracted, score: f32, g: &Guess, state: &str, reason: Option<&str>) -> Result<()> {
     // Thumbnails of non-documents are not kept: there is no reason to store private photos.
+    // Written under the index lock, so a delete of the same thumbnail cannot run in between
+    // (`docs::delete` checks and deletes under the same lock).
+    let conn = v.conn()?;
     let thumb = if state == "pending" { ex.thumb.as_deref().map(|t| v.blobs.put(t)).transpose()? } else { None };
     let text = if state == "pending" { ex.text.as_str() } else { "" };
-    v.conn()?.execute(
+    conn.execute(
         "UPDATE candidates SET state = ?2, hash = ?3, score = ?4, text = ?5, guess_json = ?6, thumb = ?7, reason = ?8, pages = ?9 WHERE id = ?1",
         params![id, state, hash, f64::from(score).max(g.confidence), text, serde_json::to_string(g)?, thumb, reason, ex.pages],
     )?;
@@ -376,6 +399,7 @@ fn ai_one_document(s: &Shared, ai: Option<(&Ai, bool)>) -> Result<bool> {
             crate::docs::apply_guess(v, &id, &g, None)?;
             embed_doc(v, ai, &id)?;
         }
+        Err(_) if stopping(s) => return Ok(false),
         Err(e) => {
             crate::docs::set_ai_state(v, &id, "failed")?;
             set(s, |p| p.last_error = Some(e.to_string()));
@@ -390,7 +414,7 @@ fn embed_one(s: &Shared, ai: Option<(&Ai, bool)>) -> Result<bool> {
     let id: Option<String> = s.vault.conn()?.query_row("SELECT id FROM documents WHERE embedding IS NULL AND ai_state <> 'pending' LIMIT 1", [], |r| r.get(0)).optional()?;
     let Some(id) = id else { return Ok(false) };
     set(s, |p| p.phase = "indexing".into());
-    if embed_doc(&s.vault, ai, &id).is_err() {
+    if embed_doc(&s.vault, ai, &id).is_err() && !stopping(s) {
         // Mark with an empty vector so a missing embed model does not loop forever.
         crate::docs::set_embedding(&s.vault, &id, &[])?;
     }
@@ -423,7 +447,7 @@ mod tests {
     fn shared(v: &Arc<Vault>) -> Shared {
         Shared {
             vault: v.clone(),
-            stop: AtomicBool::new(false),
+            stop: Arc::new(AtomicBool::new(false)),
             paused: AtomicBool::new(false),
             sweep: AtomicBool::new(false),
             ai_changed: AtomicBool::new(false),
@@ -469,6 +493,66 @@ mod tests {
         assert_eq!(state_of(&v, &copy).0, "imported");
         let hash = blake3::hash(body.as_bytes()).to_hex().to_string();
         assert!(!crate::docs::was_deleted(&v.conn().unwrap(), &hash).unwrap());
+    }
+
+    /// A fake Ollama: `/api/tags` lists the text model at once; any other request hangs for
+    /// `hang` and then gets no answer.
+    fn slow_ollama(hang: Duration) -> u16 {
+        use std::io::{Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for s in l.incoming().flatten() {
+                std::thread::spawn(move || {
+                    let mut s = s;
+                    let mut buf = [0u8; 4096];
+                    let n = s.read(&mut buf).unwrap_or(0);
+                    if String::from_utf8_lossy(&buf[..n]).starts_with("GET /api/tags") {
+                        let body = r#"{"models":[{"name":"qwen3:8b"}]}"#;
+                        let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+                    } else {
+                        std::thread::sleep(hang);
+                    }
+                });
+            }
+        });
+        port
+    }
+
+    /// Lock must not wait for an AI call: the worker's call is cancelled, so `stop` (the join
+    /// that runs after "locked" is shown) returns in well under a second, not after the
+    /// AI timeout. The file stays queued for the next unlock, with its attempt given back.
+    #[test]
+    fn stop_cancels_an_ai_call_in_flight() {
+        let (_d, v) = crate::vault::test_vault();
+        let v = Arc::new(v);
+        let port = slow_ollama(Duration::from_secs(10));
+        let cfg = AiConfig { url: format!("http://127.0.0.1:{port}"), ..Default::default() };
+        crate::db::set_setting(&v.conn().unwrap(), "ai", &serde_json::to_string(&cfg).unwrap()).unwrap();
+        let src = tempfile::tempdir().unwrap();
+        let p = src.path().join("letter.txt");
+        std::fs::write(&p, "Dear tenant, the rent for the flat at 12 Example Road goes up next month. ".repeat(8)).unwrap();
+        crate::scan::queue_path(&v, &p.display().to_string(), "txt", 10, 0, true).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        let tx = Mutex::new(tx);
+        let jobs = Jobs::start(
+            v.clone(),
+            Arc::new(move |ev| {
+                if let Event::Progress(p) = ev
+                    && p.phase == "understanding"
+                {
+                    let _ = tx.lock().unwrap().send(());
+                }
+            }),
+        );
+        rx.recv_timeout(Duration::from_secs(20)).expect("the worker reached the AI call");
+        std::thread::sleep(Duration::from_millis(200));
+        let t = Instant::now();
+        jobs.stop();
+        println!("stop took {:?} with an AI call in flight", t.elapsed());
+        assert!(t.elapsed() < Duration::from_secs(2), "stop waited {:?} for the AI call", t.elapsed());
+        let (state, attempts): (String, i64) = v.conn().unwrap().query_row("SELECT state, attempts FROM candidates", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!((state.as_str(), attempts), ("queued", 0));
     }
 
     #[test]

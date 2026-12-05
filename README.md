@@ -139,12 +139,16 @@ docs/TEST-PLAN.md   the user test plan; results in docs/test-runs/
 ## Tests and measurements
 
 ```
-cargo test --workspace                                   # 42 core (incl. property tests) + 4 MCP + 6 pure + 6 model + 1 app
+cargo test --workspace                                   # core (incl. property tests), MCP, pure, model and app tests
 cargo clippy --workspace --all-targets -- -D warnings
 pnpm typecheck
 node scripts/fixtures/make.mjs                           # 13 fake files: IDs (US, Thai), licence, W-2, bills,
 cargo run -p dossier-core --example sweep_bench -- tmp/fixtures   # scan-only PDF, DOCX, duplicate, junk
 cargo run -p dossier-core --example ask_bench -- tmp/fixtures     # 5 questions to Ask Dossier
+node scripts/fixtures/make-photos.mjs                    # phone-photo versions (blur, motion, glare...), then:
+cargo run --release -p dossier-core --example sweep_bench -- tmp/fixtures-photos --by-folder
+cargo run --release -p dossier-core --example xplat_smoke -- tmp/fixtures      # reading works on this OS
+cargo run --release -p dossier-core --example platform_bench -- pdf tmp/fixtures/*/*.pdf  # PDF render ms
 node scripts/fixtures/make-form.mjs                      # a fake fillable visa form for the PDF editor
 node scripts/check-redact-paste.mjs                      # (app running) redaction removes text; screenshot paste
 ```
@@ -161,7 +165,7 @@ dialogs, print and OS drag-drop; for each, the command behind the dialog was run
 
 - 12 Kani bounded proofs, all passing, of the pure rules in `crates/pure`, which the core calls: restore paths
   never leave the vault, recovery keys, dates, links, tags, expiry status, token scopes, loopback-only AI.
-- Exhaustive model checking of the lock/unlock/auto-lock lifecycle (2,293 states) and of restore under power
+- Exhaustive model checking of the lock/unlock/auto-lock lifecycle with the background teardown and the in-use lease (5,925 states) and of restore under power
   loss (52 states). Each model's pre-fix version must fail, and it does.
 - Property tests on the real crypto, storage, backup and MCP server.
 - The same two models in TLA+ (`formal/tla`).
@@ -194,12 +198,47 @@ Results on 2026-12-04 (RTX 3060 12 GB, `qwen3-vl:8b-instruct` + `qwen3:8b`):
 
 The test documents are clean renders, so real phone photos (blur, glare, folds) will score lower. Measure on your own files before you rely on the AI facts: every value can be corrected in the app.
 
+## Platforms
+
+How Dossier reads files on each system (why: `docs/decisions/cross-platform-reading.md`):
+
+| | Windows | macOS | Linux |
+| --- | --- | --- | --- |
+| PDF pages | pdfium (bundled) | pdfium (bundled) | pdfium (bundled) |
+| Images, HEIC | WinRT; HEIC with the Store HEIF extension | ImageIO; HEIC built in | `image` crate; HEIC with the system libheif if installed |
+| OCR | Windows OCR; Tesseract for Thai without the Thai pack | Tesseract (English, Thai) | Tesseract (English, Thai) |
+| Photos with almost no text | local vision model transcribes them | same | same |
+
+What was checked where (2026-12-05):
+
+- **Windows 11**: full gate (`cargo test --workspace`, clippy, typecheck), the photo bench and the PDF bench below.
+- **Linux, Ubuntu 22.04 in WSL2**: full gate in a fresh clone, `pnpm tauri build --bundles deb appimage`, the app window opened under WSLg, and `xplat_smoke` on the fixtures (a JPEG has OCR text, PDFs have thumbnails, Thai images get Thai text, HEIC decodes with libheif 1.12). The AI was not reachable from WSL, so the vision pass was not run there.
+- **macOS**: built and tested by CI only (`.github/workflows/ci.yml`, macos-latest); not run by hand. The ImageIO decoder was also compile-checked for `aarch64-apple-darwin`.
+
+Measured on Windows (RTX 3060, `qwen3-vl:8b-instruct` + `qwen3:8b`):
+
+| Measure | Before | After |
+| --- | --- | --- |
+| PDF pages, 1-page fixture PDFs, 1024 px, rendered and ready | WinRT 33 to 37 ms | pdfium 11 to 12 ms |
+| PDF pages, 2-page scanned statement | WinRT 135 ms | pdfium 135 ms |
+| AES-256 password PDF | cannot be opened | opens with its password |
+| Thai house book photo, OCR letters (PC without the Thai OCR pack) | 46, all Latin | 211, 88% Thai |
+| Phone photos, blurred: type / all three facts right | 18% / 18% | 64% / 27% |
+| Phone photos, motion blur: type / all three | 0% / 0% | 45% / 0% |
+| Phone photos, clean: all three | 64% | 73% |
+| Phone photos (4 folders, 44 files): time per file | 4.5 s | 9.9 s |
+
+Installer sizes (Linux, measured): `.deb` 19.8 MB, AppImage 93.4 MB, release binary 34.6 MB (Tesseract with its English and Thai models included; pdfium adds 8 MB next to it).
+
 ## Known limits
 
-- Windows only for now (OCR, image and PDF rendering). The core compiles elsewhere but cannot read images there.
+- macOS has not been run by hand: it is built and tested on CI only. The macOS app is not signed or notarized.
+- Linux reads HEIC photos only when libheif is installed (`libheif1`; the .deb recommends it).
+- On Windows without the Thai OCR pack, every photo and scanned page is also read by Tesseract (about 0.2 to 0.4 s more per page) so that Thai is not missed.
+- The vision pass for blurred photos costs one more call to the vision model (about 5 s on an RTX 3060) per photo where OCR finds almost no text. Motion-blurred photos still lose most expiry dates and countries.
 - Password-protected PDFs are not read and not merged into exports (they are listed with a clear reason).
 - In a merged PDF export, Office files become plain text pages in Helvetica; characters outside Latin-1 (Thai, for example) show as `?`. The zip export keeps the original files.
-- HEIC photos need the Windows HEIF extension.
+- HEIC photos need the HEIF extension on Windows and libheif on Linux (macOS reads them built in).
 - The AI can be wrong (for example the holder of a Thai house registration). Values you type are never overwritten by a new AI run.
 - No sync between PCs yet. Put the vault folder in a synced folder for an off-site encrypted copy, and use it on one PC at a time.
 - There is no phone app yet.
