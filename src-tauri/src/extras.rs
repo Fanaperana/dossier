@@ -1,0 +1,197 @@
+//! Commands for pages, links, related items, raw file bytes (paste, PDF editor, page export),
+//! file versions and the assistant.
+
+use std::path::Path;
+
+use dossier_core::assistant::{Answer, ClipIdea, FormField};
+use dossier_core::change::Actor;
+use dossier_core::model::{DocFilter, DocSummary, Guess};
+use dossier_core::pages::{Page, PageSummary, Related};
+use serde::Serialize;
+use tauri::ipc::{InvokeBody, Request};
+use tauri::{AppHandle, Emitter, State};
+
+use crate::{ai_for, blocking, AppState, Res};
+
+fn raw_body(req: &Request<'_>) -> Res<Vec<u8>> {
+    match req.body() {
+        InvokeBody::Raw(b) => Ok(b.clone()),
+        InvokeBody::Json(_) => Err("send the file as raw bytes".into()),
+    }
+}
+
+fn header(req: &Request<'_>, name: &str) -> Option<String> {
+    let v = req.headers().get(name)?.to_str().ok()?;
+    // Values are URI-encoded by the UI so that any file name survives the header.
+    Some(percent_decode(v))
+}
+
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%'
+            && i + 2 < b.len()
+            && let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16)
+        {
+            out.push(v);
+            i += 3;
+            continue;
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/* Pages ------------------------------------------------------------- */
+
+#[tauri::command]
+pub async fn pages_list(st: State<'_, AppState>, tag: Option<String>) -> Res<Vec<PageSummary>> {
+    let v = st.vault()?;
+    blocking(move || dossier_core::pages::list(&v, tag.as_deref())).await
+}
+
+#[tauri::command]
+pub async fn page_get(st: State<'_, AppState>, id: String) -> Res<Page> {
+    let v = st.vault()?;
+    blocking(move || dossier_core::pages::get(&v, &id)).await
+}
+
+#[tauri::command]
+pub async fn related(st: State<'_, AppState>, kind: String, id: String) -> Res<Related> {
+    let v = st.vault()?;
+    blocking(move || dossier_core::pages::related(&v, &kind, &id)).await
+}
+
+#[derive(Serialize)]
+pub struct SearchAll {
+    docs: Vec<DocSummary>,
+    pages: Vec<PageSummary>,
+}
+
+/// Documents and pages for one query (palette, link picker, Ask).
+#[tauri::command]
+pub async fn search_all(st: State<'_, AppState>, query: String, limit: usize) -> Res<SearchAll> {
+    let v = st.vault()?;
+    blocking(move || {
+        let (docs, pages) = if query.trim().is_empty() {
+            (dossier_core::docs::list(&v, &DocFilter::default())?, dossier_core::pages::list(&v, None)?)
+        } else {
+            let ai = ai_for(&v);
+            let ids = dossier_core::search::search(&v, &query, ai.as_ref())?;
+            (dossier_core::docs::list(&v, &DocFilter { only: Some(ids), ..Default::default() })?, dossier_core::pages::search(&v, &query, limit)?)
+        };
+        Ok(SearchAll { docs: docs.into_iter().take(limit).collect(), pages: pages.into_iter().take(limit).collect() })
+    })
+    .await
+}
+
+/* Bytes in and out --------------------------------------------------- */
+
+/// Add raw bytes as a new document. Headers: `x-name` (file name), optional `x-title`, `x-tags` (comma list).
+#[tauri::command]
+pub async fn doc_import_bytes(app: AppHandle, st: State<'_, AppState>, request: Request<'_>) -> Res<String> {
+    let v = st.vault()?;
+    let bytes = raw_body(&request)?;
+    let name = header(&request, "x-name").unwrap_or_else(|| "Pasted file.png".into());
+    let title = header(&request, "x-title").unwrap_or_default();
+    let tags: Vec<String> = header(&request, "x-tags").map(|t| t.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()).unwrap_or_default();
+    let hint = (!title.is_empty() || !tags.is_empty()).then(|| Guess { title, tags, ..Default::default() });
+    let id = blocking(move || dossier_core::files::import_bytes(&v, &Actor::User, &name, bytes, hint)).await?;
+    st.with_jobs(|j| j.wake());
+    let _ = app.emit("changed", "documents");
+    Ok(id)
+}
+
+/// Save an edited file as the document's new version. Headers: `x-id`, optional `x-note`.
+#[tauri::command]
+pub async fn doc_save_version(app: AppHandle, st: State<'_, AppState>, request: Request<'_>) -> Res<()> {
+    let v = st.vault()?;
+    let bytes = raw_body(&request)?;
+    let id = header(&request, "x-id").ok_or("missing document id")?;
+    let note = header(&request, "x-note").unwrap_or_else(|| "edited".into());
+    blocking(move || dossier_core::files::replace_file(&v, &Actor::User, &id, bytes, &note)).await?;
+    st.with_jobs(|j| j.wake());
+    let _ = app.emit("changed", "documents");
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn doc_versions(st: State<'_, AppState>, id: String) -> Res<Vec<dossier_core::files::Version>> {
+    let v = st.vault()?;
+    blocking(move || dossier_core::files::versions(&v, &id)).await
+}
+
+/// Write bytes the UI produced (a page as DOCX or Markdown) to a path the user chose.
+#[tauri::command]
+pub async fn write_export(st: State<'_, AppState>, request: Request<'_>) -> Res<()> {
+    let v = st.vault()?;
+    let bytes = raw_body(&request)?;
+    let path = header(&request, "x-path").ok_or("missing path")?;
+    blocking(move || {
+        std::fs::write(Path::new(&path), &bytes)?;
+        dossier_core::change::audit(&*v.conn()?, &Actor::User, "export.page", Some(&path), None)
+    })
+    .await
+}
+
+/* Assistant ---------------------------------------------------------- */
+
+fn need_ai(v: &dossier_core::Vault) -> Res<dossier_core::ai::Ai> {
+    ai_for(v).ok_or_else(|| "Local AI is off. Turn it on in Settings.".to_string())
+}
+
+#[tauri::command]
+pub async fn ask(st: State<'_, AppState>, question: String) -> Res<Answer> {
+    let v = st.vault()?;
+    let ai = need_ai(&v)?;
+    blocking(move || {
+        let a = dossier_core::assistant::ask(&v, &ai, &question)?;
+        dossier_core::change::audit(&*v.conn()?, &Actor::User, "assistant.ask", None, Some(&format!("{} steps", a.steps.len())))?;
+        Ok(a)
+    })
+    .await
+}
+
+/// Write Markdown for a page. `doc_ids` are linked documents whose facts the AI may use.
+#[tauri::command]
+pub async fn ai_write(st: State<'_, AppState>, instruction: String, page: String, doc_ids: Vec<String>) -> Res<String> {
+    let v = st.vault()?;
+    let ai = need_ai(&v)?;
+    blocking(move || {
+        let facts = dossier_core::assistant::facts_of(&v, &doc_ids)?;
+        let context = format!("Current page:\n{}\n\nLinked documents:\n{facts}", page.chars().take(6000).collect::<String>());
+        dossier_core::assistant::write(&ai, &instruction, &context)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn ai_fill_form(st: State<'_, AppState>, fields: Vec<FormField>, doc_ids: Vec<String>) -> Res<std::collections::BTreeMap<String, String>> {
+    let v = st.vault()?;
+    let ai = need_ai(&v)?;
+    blocking(move || {
+        let facts = dossier_core::assistant::facts_of(&v, &doc_ids)?;
+        let out = dossier_core::assistant::fill_form(&ai, &fields, &facts)?;
+        dossier_core::change::audit(&*v.conn()?, &Actor::User, "assistant.fill_form", None, Some(&format!("{} of {} fields", out.len(), fields.len())))?;
+        Ok(out)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn clip_idea(st: State<'_, AppState>, text: String) -> Res<ClipIdea> {
+    let v = st.vault()?;
+    blocking(move || Ok(dossier_core::assistant::clip_idea(ai_for(&v).as_ref(), &text))).await
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn decodes_headers() {
+        assert_eq!(super::percent_decode("Scan%20%E0%B8%9A.pdf"), "Scan บ.pdf");
+        assert_eq!(super::percent_decode("100%"), "100%");
+    }
+}

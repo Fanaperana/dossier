@@ -150,6 +150,33 @@ impl Ai {
         non_latin * 10 > letters.len()
     }
 
+    /// One chat call to the text model (no streaming). `tools` and `format` are optional.
+    /// Returns the assistant message object (`content`, maybe `tool_calls`).
+    pub fn chat(&self, messages: &[Value], tools: Option<&Value>, format: Option<&Value>, max_tokens: u32) -> Result<Value> {
+        let mut body = json!({
+            "model": self.cfg.text_model,
+            "stream": false,
+            "think": false,
+            "options": { "temperature": 0.2, "num_ctx": 8192, "num_predict": max_tokens },
+            "keep_alive": "15m",
+            "messages": messages,
+        });
+        if let Some(t) = tools {
+            body["tools"] = t.clone();
+        }
+        if let Some(f) = format {
+            body["format"] = f.clone();
+        }
+        let v = match self.post("/api/chat", &body) {
+            Err(Error::Ai(e)) if e.contains("think") => {
+                body.as_object_mut().map(|o| o.remove("think"));
+                self.post("/api/chat", &body)?
+            }
+            r => r?,
+        };
+        Ok(v["message"].clone())
+    }
+
     pub fn embed(&self, text: &str, query: bool) -> Result<Vec<f32>> {
         // nomic-embed-text expects these task prefixes.
         let prefix = if query { "search_query: " } else { "search_document: " };

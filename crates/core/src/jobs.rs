@@ -50,6 +50,8 @@ struct Shared {
 pub struct Jobs {
     shared: Arc<Shared>,
     handle: Mutex<Option<JoinHandle<()>>>,
+    watch_stop: Arc<AtomicBool>,
+    watch_handle: Mutex<Option<JoinHandle<()>>>,
 }
 
 pub fn ai_config(vault: &Vault) -> AiConfig {
@@ -79,7 +81,20 @@ impl Jobs {
         });
         let s = shared.clone();
         let handle = std::thread::Builder::new().name("dossier-jobs".into()).spawn(move || run(&s)).ok();
-        Jobs { shared, handle: Mutex::new(handle) }
+        let watch_stop = Arc::new(AtomicBool::new(false));
+        let (v, stop, s2) = (shared.vault.clone(), watch_stop.clone(), shared.clone());
+        let watch_handle = std::thread::Builder::new()
+            .name("dossier-watch".into())
+            .spawn(move || {
+                crate::watch::run(v, stop, move || {
+                    if let Ok(mut w) = s2.wake.lock() {
+                        *w = true;
+                    }
+                    s2.cv.notify_all();
+                })
+            })
+            .ok();
+        Jobs { shared, handle: Mutex::new(handle), watch_stop, watch_handle: Mutex::new(watch_handle) }
     }
 
     pub fn wake(&self) {
@@ -106,6 +121,10 @@ impl Jobs {
     /// Stop the worker and wait for it. Called before the vault locks.
     pub fn stop(&self) {
         self.shared.stop.store(true, Ordering::SeqCst);
+        self.watch_stop.store(true, Ordering::SeqCst);
+        if let Some(h) = self.watch_handle.lock().ok().and_then(|mut h| h.take()) {
+            let _ = h.join();
+        }
         self.wake();
         if let Some(h) = self.handle.lock().ok().and_then(|mut h| h.take()) {
             let _ = h.join();

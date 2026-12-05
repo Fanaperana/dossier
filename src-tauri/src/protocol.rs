@@ -18,6 +18,10 @@ fn reply(status: StatusCode, mime: &str, body: Vec<u8>) -> Response<Vec<u8>> {
         .unwrap_or_default()
 }
 
+fn fonts_dir() -> std::path::PathBuf {
+    std::path::PathBuf::from(std::env::var("WINDIR").unwrap_or_else(|_| "C:/Windows".into())).join("Fonts")
+}
+
 pub fn handle<R: tauri::Runtime>(ctx: UriSchemeContext<'_, R>, req: Request<Vec<u8>>, responder: UriSchemeResponder) {
     let app = ctx.app_handle().clone();
     let path = req.uri().path().to_string();
@@ -40,6 +44,16 @@ pub fn handle<R: tauri::Runtime>(ctx: UriSchemeContext<'_, R>, req: Request<Vec<
                 let name = name.ok_or_else(|| dossier_core::Error::NotFound(path.clone()))?;
                 Ok((v.blobs.get(&name)?.to_vec(), mime))
             }),
+            ["doc", id, "v", ver] => ver
+                .parse::<i64>()
+                .map_err(|_| dossier_core::Error::NotFound(path.clone()))
+                .and_then(|ver| dossier_core::files::version_blob(&v, id, ver))
+                .and_then(|b| Ok((v.blobs.get(&b)?.to_vec(), "application/octet-stream".to_string()))),
+            // A Windows font that covers Thai and Latin, for text the PDF editor writes.
+            ["font", "thai"] => std::fs::read(fonts_dir().join("LeelawUI.ttf"))
+                .or_else(|_| std::fs::read(fonts_dir().join("tahoma.ttf")))
+                .map(|b| (b, "font/ttf".to_string()))
+                .map_err(dossier_core::Error::Io),
             ["cand", id, "thumb"] => dossier_core::inbox::thumb_name(&v, id).and_then(|n| {
                 let n = n.ok_or_else(|| dossier_core::Error::NotFound(path.clone()))?;
                 Ok((v.blobs.get(&n)?.to_vec(), "image/jpeg".to_string()))

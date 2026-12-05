@@ -257,6 +257,7 @@ export interface AppSettings {
 export interface Settings {
   ai: AiConfig;
   auto_import: boolean;
+  watch: boolean;
   app: AppSettings;
 }
 
@@ -304,7 +305,76 @@ export type Change =
   | { op: 'pick_for_pack'; pack_id: string; item: string; doc_id: string | null }
   | { op: 'create_token'; name: string; scope: Scope; expires_at: string | null }
   | { op: 'revoke_token'; id: string }
-  | { op: 'set_setting'; key: string; value: string };
+  | { op: 'set_setting'; key: string; value: string }
+  | { op: 'save_page'; page: PageInput }
+  | { op: 'delete_page'; id: string }
+  | { op: 'restore_version'; doc_id: string; version: number };
+
+export interface PageSummary {
+  id: string;
+  title: string;
+  icon: string;
+  tags: string[];
+  starred: boolean;
+  excerpt: string;
+  updated_at: string;
+}
+
+export interface Page {
+  id: string;
+  title: string;
+  icon: string;
+  body: string;
+  tags: string[];
+  starred: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PageInput {
+  id: string;
+  title: string;
+  icon: string;
+  body: string;
+  tags: string[];
+  starred: boolean;
+}
+
+export interface Related {
+  backlinks: PageSummary[];
+  links_docs: DocSummary[];
+  links_pages: PageSummary[];
+  docs: [DocSummary, string][];
+  pages: [PageSummary, string][];
+}
+
+export interface Version {
+  id: number;
+  size: number;
+  note: string;
+  created_at: string;
+  has_thumb: boolean;
+}
+
+export interface Answer {
+  answer: string;
+  docs: DocSummary[];
+  pages: PageSummary[];
+  steps: string[];
+}
+
+export interface FormField {
+  name: string;
+  kind: 'text' | 'checkbox' | 'dropdown' | 'radio' | string;
+  options: string[];
+}
+
+export interface ClipIdea {
+  kind: 'note' | 'document' | 'snippet';
+  title: string;
+  tags: string[];
+  summary: string;
+}
 
 export const api = {
   lockState: () => invoke<{ unlocked: boolean; info: VaultInfo | null }>('lock_state'),
@@ -350,8 +420,28 @@ export const api = {
   setApp: (settings: AppSettings) => invoke<void>('settings_set_app', { settings }),
   aiStatus: () => invoke<AiStatus>('ai_status'),
   touch: () => invoke<void>('touch'),
+
+  pages: (tag?: string) => invoke<PageSummary[]>('pages_list', { tag: tag ?? null }),
+  page: (id: string) => invoke<Page>('page_get', { id }),
+  related: (kind: 'file' | 'page', id: string) => invoke<Related>('related', { kind, id }),
+  searchAll: (query: string, limit = 20) => invoke<{ docs: DocSummary[]; pages: PageSummary[] }>('search_all', { query, limit }),
+  /** Add raw bytes (paste, drop, export of a page) as a new document. Returns its id. */
+  importBytes: (name: string, bytes: Uint8Array, hint?: { title?: string; tags?: string[] }) =>
+    invoke<string>('doc_import_bytes', bytes, {
+      headers: { 'x-name': encodeURIComponent(name), 'x-title': encodeURIComponent(hint?.title ?? ''), 'x-tags': encodeURIComponent((hint?.tags ?? []).join(',')) },
+    }),
+  /** Replace a document's file; the old one is kept as a version. */
+  saveVersion: (id: string, bytes: Uint8Array, note: string) => invoke<void>('doc_save_version', bytes, { headers: { 'x-id': encodeURIComponent(id), 'x-note': encodeURIComponent(note) } }),
+  versions: (id: string) => invoke<Version[]>('doc_versions', { id }),
+  writeExport: (path: string, bytes: Uint8Array) => invoke<void>('write_export', bytes, { headers: { 'x-path': encodeURIComponent(path) } }),
+  ask: (question: string) => invoke<Answer>('ask', { question }),
+  aiWrite: (instruction: string, page: string, docIds: string[]) => invoke<string>('ai_write', { instruction, page, docIds }),
+  aiFillForm: (fields: FormField[], docIds: string[]) => invoke<Record<string, string>>('ai_fill_form', { fields, docIds }),
+  clipIdea: (text: string) => invoke<ClipIdea>('clip_idea', { text }),
 };
 
 /** Decrypted bytes come from the custom protocol, straight from memory. */
 export const fileUrl = (id: string, what: 'file' | 'thumb' | 'view') => `http://dossier.localhost/doc/${encodeURIComponent(id)}/${what}`;
+export const versionUrl = (id: string, version: number) => `http://dossier.localhost/doc/${encodeURIComponent(id)}/v/${version}`;
+export const thaiFontUrl = 'http://dossier.localhost/font/thai';
 export const candUrl = (id: string, what: 'thumb' | 'file') => `http://dossier.localhost/cand/${encodeURIComponent(id)}/${what}`;

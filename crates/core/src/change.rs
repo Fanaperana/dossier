@@ -50,6 +50,9 @@ pub enum Change {
     CreateToken { name: String, scope: Scope, expires_at: Option<String> },
     RevokeToken { id: String },
     SetSetting { key: String, value: String },
+    SavePage { page: crate::pages::PageInput },
+    DeletePage { id: String },
+    RestoreVersion { doc_id: String, version: i64 },
 }
 
 impl Change {
@@ -73,6 +76,9 @@ impl Change {
             Change::CreateToken { .. } => "token.create",
             Change::RevokeToken { .. } => "token.revoke",
             Change::SetSetting { .. } => "setting.set",
+            Change::SavePage { .. } => "page.save",
+            Change::DeletePage { .. } => "page.delete",
+            Change::RestoreVersion { .. } => "doc.version.restore",
         }
     }
 
@@ -88,6 +94,9 @@ impl Change {
             Change::PickForPack { pack_id, .. } => Some(pack_id.clone()),
             Change::CreateToken { name, .. } => Some(name.clone()),
             Change::SetSetting { key, .. } => Some(key.clone()),
+            Change::SavePage { page } => Some(if page.id.is_empty() { page.title.clone() } else { page.id.clone() }),
+            Change::DeletePage { id } => Some(id.clone()),
+            Change::RestoreVersion { doc_id, .. } => Some(doc_id.clone()),
         }
     }
 
@@ -177,6 +186,15 @@ pub fn apply(vault: &Vault, actor: &Actor, change: Change) -> Result<Value> {
         }
         Change::SetSetting { key, value } => {
             crate::db::set_setting(&*vault.conn()?, &key, &value)?;
+            json!({})
+        }
+        Change::SavePage { page } => json!({ "id": crate::pages::save(vault, page)? }),
+        Change::DeletePage { id } => {
+            crate::pages::delete(vault, &id)?;
+            json!({})
+        }
+        Change::RestoreVersion { doc_id, version } => {
+            crate::files::restore_version(vault, &doc_id, version)?;
             json!({})
         }
     };

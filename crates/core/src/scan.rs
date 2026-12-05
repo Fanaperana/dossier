@@ -71,6 +71,32 @@ fn dunce(p: &Path) -> std::path::PathBuf {
     std::path::PathBuf::from(s.strip_prefix(r"\\?\").unwrap_or(&s))
 }
 
+/// Is a file inside a folder the sweep never enters? Used by the live watcher.
+pub fn is_skipped_path(path: &Path, vault_dir: &Path) -> bool {
+    if path.starts_with(vault_dir) {
+        return true;
+    }
+    path.parent().into_iter().flat_map(|p| p.components()).any(|c| {
+        let n = c.as_os_str().to_string_lossy().to_lowercase();
+        (n.starts_with('.') && n.len() > 1) || (n.starts_with('$') && !n.ends_with(':')) || SKIP_DIRS.contains(&n.as_str())
+    })
+}
+
+/// Queue one file found by the watcher, with the same size rules as a sweep.
+pub fn queue_one(vault: &Vault, path: &Path) -> Result<bool> {
+    let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    if !crate::extract::supported(&ext) || is_skipped_path(path, &dunce(vault.dir())) {
+        return Ok(false);
+    }
+    let Ok(meta) = std::fs::metadata(path) else { return Ok(false) };
+    let min = if crate::extract::IMAGE_EXTS.contains(&ext.as_str()) { MIN_IMAGE_BYTES } else { MIN_OTHER_BYTES };
+    if !meta.is_file() || meta.len() < min || meta.len() > MAX_BYTES {
+        return Ok(false);
+    }
+    let mtime = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64).unwrap_or(0);
+    queue_path(vault, &path.display().to_string(), &ext, meta.len() as i64, mtime, false)
+}
+
 fn skip_dir(e: &DirEntry, vault_dir: &Path) -> bool {
     if e.depth() == 0 {
         return false;

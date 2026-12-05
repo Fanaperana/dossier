@@ -2,6 +2,7 @@
 //! web view through the `dossier://` protocol (never through disk), auto-locks when idle, and
 //! runs the MCP server for delegated access.
 
+mod extras;
 mod protocol;
 mod workspaces;
 
@@ -422,6 +423,7 @@ fn meta() -> Meta {
 struct Settings {
     ai: AiConfig,
     auto_import: bool,
+    watch: bool,
     app: AppSettings,
 }
 
@@ -431,7 +433,7 @@ async fn settings_get(st: State<'_, AppState>) -> Res<Settings> {
     let app = st.workspaces.lock().map_err(e)?.settings();
     blocking(move || {
         let auto = dossier_core::db::get_setting(&*v.conn()?, "auto_import")?.as_deref() == Some("true");
-        Ok(Settings { ai: dossier_core::jobs::ai_config(&v), auto_import: auto, app })
+        Ok(Settings { ai: dossier_core::jobs::ai_config(&v), auto_import: auto, watch: dossier_core::watch::enabled(&v), app })
     })
     .await
 }
@@ -582,6 +584,18 @@ pub fn run() {
             settings_set_app,
             ai_status,
             touch,
+            extras::pages_list,
+            extras::page_get,
+            extras::related,
+            extras::search_all,
+            extras::doc_import_bytes,
+            extras::doc_save_version,
+            extras::doc_versions,
+            extras::write_export,
+            extras::ask,
+            extras::ai_write,
+            extras::ai_fill_form,
+            extras::clip_idea,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Dossier");

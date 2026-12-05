@@ -137,6 +137,48 @@ const MIGRATIONS: &[&str] = &[
         value TEXT NOT NULL
     );
     "#,
+    // 2: pages (notes), the link graph, and document versions
+    r#"
+    CREATE TABLE pages (
+        id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        icon TEXT NOT NULL DEFAULT '',
+        body TEXT NOT NULL DEFAULT '',
+        starred INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    );
+    CREATE TABLE page_tags (
+        page_id TEXT NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
+        tag TEXT NOT NULL REFERENCES tags(name) ON DELETE CASCADE ON UPDATE CASCADE,
+        PRIMARY KEY (page_id, tag)
+    );
+    CREATE INDEX page_tags_tag ON page_tags(tag);
+    CREATE VIRTUAL TABLE pages_fts USING fts5(
+        id UNINDEXED, title, tags, body,
+        tokenize = 'unicode61 remove_diacritics 2'
+    );
+    -- [[file:id]] and [[page:id]] links found in page bodies.
+    CREATE TABLE links (
+        src_page TEXT NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
+        dst_kind TEXT NOT NULL,
+        dst_id TEXT NOT NULL,
+        PRIMARY KEY (src_page, dst_kind, dst_id)
+    );
+    CREATE INDEX links_dst ON links(dst_kind, dst_id);
+    -- Earlier files of a document (before an edit in the PDF editor, for example).
+    CREATE TABLE doc_versions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        doc_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+        blob TEXT NOT NULL,
+        thumb TEXT,
+        size INTEGER NOT NULL,
+        hash TEXT NOT NULL,
+        note TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL
+    );
+    CREATE INDEX doc_versions_doc ON doc_versions(doc_id);
+    "#,
 ];
 
 fn migrate(conn: &Connection) -> Result<()> {

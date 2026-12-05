@@ -325,9 +325,17 @@ pub fn rename_tag(vault: &Vault, from: &str, to: &str) -> Result<String> {
     };
     tx.execute("INSERT OR IGNORE INTO tags(name, color) SELECT ?2, color FROM tags WHERE name = ?1", [from, &to])?;
     tx.execute("INSERT OR IGNORE INTO doc_tags(doc_id, tag) SELECT doc_id, ?2 FROM doc_tags WHERE tag = ?1", [from, &to])?;
+    tx.execute("INSERT OR IGNORE INTO page_tags(page_id, tag) SELECT page_id, ?2 FROM page_tags WHERE tag = ?1", [from, &to])?;
+    let pages: Vec<String> = {
+        let mut st = tx.prepare("SELECT page_id FROM page_tags WHERE tag = ?1")?;
+        st.query_map([&to], |r| r.get(0))?.collect::<std::result::Result<_, _>>()?
+    };
     tx.execute("DELETE FROM tags WHERE name = ?1 AND name <> ?2", [from, &to])?;
     for id in &ids {
         reindex(&tx, id)?;
+    }
+    for p in &pages {
+        crate::pages::reindex(&tx, p)?;
     }
     tx.commit()?;
     Ok(to)
@@ -356,15 +364,25 @@ pub fn delete(vault: &Vault, id: &str) -> Result<()> {
             .query_row("SELECT blob, thumb, view FROM documents WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
             .optional()?
             .ok_or_else(|| Error::NotFound(format!("document {id}")))?;
+        let old: Vec<(String, Option<String>)> = {
+            let mut st = conn.prepare("SELECT blob, thumb FROM doc_versions WHERE doc_id = ?1")?;
+            st.query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<std::result::Result<_, _>>()?
+        };
         let tx = conn.unchecked_transaction()?;
         tx.execute("DELETE FROM documents_fts WHERE id = ?1", [id])?;
         tx.execute("DELETE FROM documents WHERE id = ?1", [id])?;
         tx.execute("UPDATE candidates SET state = 'pending', doc_id = NULL WHERE doc_id = ?1", [id])?;
         tx.commit()?;
-        [Some(blob), thumb, view].into_iter().flatten().collect()
+        let mut names: Vec<String> = [Some(blob), thumb, view].into_iter().flatten().collect();
+        names.extend(old.into_iter().flat_map(|(b, t)| [Some(b), t]).flatten());
+        names
     };
     for n in names {
-        let used: i64 = vault.conn()?.query_row("SELECT count(*) FROM documents WHERE blob = ?1 OR thumb = ?1 OR view = ?1", [&n], |r| r.get(0))?;
+        let used: i64 = vault.conn()?.query_row(
+            "SELECT (SELECT count(*) FROM documents WHERE blob = ?1 OR thumb = ?1 OR view = ?1) + (SELECT count(*) FROM doc_versions WHERE blob = ?1 OR thumb = ?1)",
+            [&n],
+            |r| r.get(0),
+        )?;
         let cand: i64 = vault.conn()?.query_row("SELECT count(*) FROM candidates WHERE thumb = ?1", [&n], |r| r.get(0))?;
         if used == 0 && cand == 0 {
             vault.blobs.delete(&n)?;
@@ -404,7 +422,9 @@ pub fn facets(vault: &Vault) -> Result<Facets> {
         total: expiries.len() as i64,
         types: group("SELECT doc_type, count(*) FROM documents GROUP BY doc_type ORDER BY count(*) DESC")?,
         countries: group("SELECT country, count(*) FROM documents WHERE country IS NOT NULL GROUP BY country ORDER BY count(*) DESC")?,
-        tags: group("SELECT t.name, count(dt.doc_id) FROM tags t LEFT JOIN doc_tags dt ON dt.tag = t.name GROUP BY t.name HAVING count(dt.doc_id) > 0 ORDER BY t.name")?,
+        tags: group(
+            "SELECT t.name, (SELECT count(*) FROM doc_tags WHERE tag = t.name) + (SELECT count(*) FROM page_tags WHERE tag = t.name) AS n FROM tags t WHERE n > 0 ORDER BY t.name",
+        )?,
         expired: statuses.iter().filter(|s| **s == Status::Expired).count() as i64,
         expiring: statuses.iter().filter(|s| **s == Status::Expiring).count() as i64,
         starred: conn.query_row("SELECT count(*) FROM documents WHERE starred = 1", [], |r| r.get(0))?,

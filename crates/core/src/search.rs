@@ -94,9 +94,35 @@ pub fn intent(vault: &Vault, q: &str) -> Result<Vec<String>> {
     Ok(rows.collect::<std::result::Result<_, _>>()?)
 }
 
+/// Documents with a tag named in the query (`#tag`, or a word equal to an existing tag).
+pub fn tag_hits(vault: &Vault, q: &str) -> Result<Vec<String>> {
+    let conn = vault.conn()?;
+    let mut out = Vec::new();
+    for raw in q.split_whitespace() {
+        let explicit = raw.starts_with('#');
+        let t = crate::docs::normalize_tag(raw);
+        if t.is_empty() || (!explicit && t.len() < 3) {
+            continue;
+        }
+        let mut st = conn.prepare_cached("SELECT d.id FROM doc_tags dt JOIN documents d ON d.id = dt.doc_id WHERE dt.tag = ?1 ORDER BY d.added_at DESC")?;
+        for id in st.query_map([&t], |r| r.get::<_, String>(0))? {
+            let id = id?;
+            if !out.contains(&id) {
+                out.push(id);
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// Hybrid search. `ai` is optional: without it, keyword and intent search still work.
 pub fn search(vault: &Vault, q: &str, ai: Option<&Ai>) -> Result<Vec<String>> {
     let mut lists = vec![(intent(vault, q)?, 1.5), (keyword(vault, q, 200)?, 1.0)];
+    // "#travel" or a word that is exactly a tag: everything with that tag ranks high.
+    let tagged = tag_hits(vault, q)?;
+    if !tagged.is_empty() {
+        lists.insert(0, (tagged, 2.0));
+    }
     if let Some(ai) = ai {
         let has_vectors: i64 = vault.conn()?.query_row("SELECT count(*) FROM documents WHERE embedding IS NOT NULL", [], |r| r.get(0))?;
         if has_vectors > 0
@@ -134,7 +160,9 @@ mod tests {
         assert_eq!(r[0], new);
         assert!(!r.contains(&pass));
         assert_eq!(search(&v, "jane", None).unwrap(), vec![pass]);
-        assert_eq!(keyword(&v, "elec", 10).unwrap(), vec![old]);
+        assert_eq!(keyword(&v, "elec", 10).unwrap(), vec![old.clone()]);
+        apply(&v, &Actor::User, Change::SetTags { id: old.clone(), tags: vec!["japan-trip".into()] }).unwrap();
+        assert_eq!(search(&v, "#japan-trip", None).unwrap()[0], old);
     }
 
     #[test]

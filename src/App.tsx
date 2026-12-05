@@ -14,6 +14,9 @@ import { HomePage } from './pages/home';
 import { InboxPage } from './pages/inbox';
 import { LockScreen } from './pages/lock';
 import { PacksPage } from './pages/packs';
+import { PageEditor, PagesList } from './pages/page-editor';
+import { PdfEditor } from './pages/pdf-editor';
+import { AskPage } from './pages/ask';
 import { ActivityPage, SettingsPage } from './pages/settings';
 import { SourcesPage } from './pages/sources';
 
@@ -36,6 +39,14 @@ function Main() {
       return <SettingsPage />;
     case 'activity':
       return <ActivityPage />;
+    case 'pages':
+      return <PagesList tag={route.tag} />;
+    case 'page':
+      return <PageEditor key={route.id} id={route.id} />;
+    case 'pdf':
+      return <PdfEditor key={route.id} id={route.id} />;
+    case 'ask':
+      return <AskPage initial={route.question} />;
   }
 }
 

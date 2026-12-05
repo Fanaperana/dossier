@@ -10,7 +10,11 @@ export type Route =
   | { name: 'packs'; id?: string }
   | { name: 'delegation' }
   | { name: 'settings' }
-  | { name: 'activity' };
+  | { name: 'activity' }
+  | { name: 'pages'; tag?: string }
+  | { name: 'page'; id: string }
+  | { name: 'pdf'; id: string }
+  | { name: 'ask'; question?: string };
 
 interface Ctx {
   info: VaultInfo;

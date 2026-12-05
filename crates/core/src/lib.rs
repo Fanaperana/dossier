@@ -5,6 +5,7 @@
 //! calls Ollama on localhost.
 
 pub mod ai;
+pub mod assistant;
 pub mod blobs;
 pub mod change;
 pub mod countries;
@@ -15,15 +16,18 @@ pub mod doctypes;
 pub mod error;
 pub mod export;
 pub mod extract;
+pub mod files;
 pub mod inbox;
 pub mod jobs;
 pub mod keyfile;
 pub mod model;
 pub mod packs;
+pub mod pages;
 pub mod scan;
 pub mod search;
 pub mod tokens;
 pub mod vault;
+pub mod watch;
 #[cfg(windows)]
 pub mod winrt;
 
