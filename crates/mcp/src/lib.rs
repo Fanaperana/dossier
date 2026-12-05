@@ -49,8 +49,26 @@ fn rpc_error(id: &Value, code: i64, message: &str) -> Value {
 /// Refuse browsers on other sites (DNS rebinding): Host must be loopback, Origin absent or loopback.
 fn local_request(h: &HeaderMap, port: u16) -> bool {
     let host_ok = h.get("host").and_then(|v| v.to_str().ok()).is_some_and(|host| host == format!("127.0.0.1:{port}") || host == format!("localhost:{port}"));
-    let origin_ok = h.get("origin").and_then(|v| v.to_str().ok()).is_none_or(|o| o.starts_with("http://127.0.0.1") || o.starts_with("http://localhost"));
+    let origin_ok = h.get("origin").is_none_or(|v| v.to_str().is_ok_and(loopback_origin));
     host_ok && origin_ok
+}
+
+/// `http(s)://127.0.0.1`, `localhost` or `[::1]`, with any port and nothing else.
+/// Exact host match: `http://localhost.evil.com` and `http://127.0.0.1.evil.com` are refused.
+fn loopback_origin(origin: &str) -> bool {
+    let Some(rest) = origin.strip_prefix("http://").or_else(|| origin.strip_prefix("https://")) else { return false };
+    let (host, port) = match rest.strip_prefix('[') {
+        Some(v6) => match v6.split_once(']') {
+            Some((h, p)) => (format!("[{h}]"), p),
+            None => return false,
+        },
+        None => match rest.find(':') {
+            Some(i) => (rest[..i].to_string(), &rest[i..]),
+            None => (rest.to_string(), ""),
+        },
+    };
+    let port_ok = port.is_empty() || port.strip_prefix(':').is_some_and(|p| !p.is_empty() && p.len() <= 5 && p.bytes().all(|b| b.is_ascii_digit()));
+    port_ok && ["127.0.0.1", "localhost", "[::1]"].iter().any(|h| host.eq_ignore_ascii_case(h))
 }
 
 async fn handle(State(st): State<AppState>, headers: HeaderMap, Json(req): Json<Value>) -> Response {
@@ -62,14 +80,17 @@ async fn handle(State(st): State<AppState>, headers: HeaderMap, Json(req): Json<
     if method.starts_with("notifications/") {
         return StatusCode::ACCEPTED.into_response();
     }
+    // A locked vault cannot check a token, so it answers exactly like a bad token: a caller
+    // without a valid token must not learn whether the vault is locked.
+    let denied = || (StatusCode::UNAUTHORIZED, Json(rpc_error(&id, -32002, "missing, invalid, expired or revoked token, or the vault is locked"))).into_response();
     let Some(vault) = st.vault.read().ok().and_then(|v| v.clone()) else {
-        return (StatusCode::SERVICE_UNAVAILABLE, Json(rpc_error(&id, -32001, "the Dossier vault is locked"))).into_response();
+        return denied();
     };
     let bearer = headers.get("authorization").and_then(|v| v.to_str().ok()).and_then(|s| s.strip_prefix("Bearer ")).unwrap_or_default().trim().to_string();
     let v2 = vault.clone();
     let token = match tokio::task::spawn_blocking(move || dossier_core::tokens::verify(&v2, &bearer)).await {
         Ok(Ok(t)) => t,
-        _ => return (StatusCode::UNAUTHORIZED, Json(rpc_error(&id, -32002, "missing, invalid, expired or revoked token"))).into_response(),
+        _ => return denied(),
     };
     let params = req.get("params").cloned().unwrap_or(Value::Null);
     let out = tokio::task::spawn_blocking(move || dispatch(&vault, &token, &method, &params)).await;
@@ -157,6 +178,26 @@ fn visible(vault: &Vault, scope: &Scope, id: &str) -> Result<dossier_core::model
     }
 }
 
+/// Search for a facts-only token: the query matches the facts it may see (title, type, holder,
+/// number, tags, country, dates), never the document text. Each query word is a prefix.
+fn facts_search(vault: &Vault, q: &str) -> dossier_core::Result<Vec<String>> {
+    let want = dossier_core::search::words(q);
+    // "proof of address" style intents pick documents by type only.
+    let mut ids = dossier_core::search::intent(vault, q)?;
+    for d in dossier_core::docs::list(vault, &DocFilter::default())? {
+        let facts: Vec<String> = [Some(d.title.as_str()), Some(d.doc_type.as_str()), d.holder.as_deref(), d.doc_number.as_deref(), d.country.as_deref(), d.issue_date.as_deref(), d.expiry_date.as_deref()]
+            .into_iter()
+            .flatten()
+            .chain(d.tags.iter().map(String::as_str))
+            .flat_map(dossier_core::search::words)
+            .collect();
+        if want.iter().any(|w| facts.iter().any(|f| f.starts_with(w.as_str()))) && !ids.contains(&d.id) {
+            ids.push(d.id);
+        }
+    }
+    Ok(ids)
+}
+
 fn arg<'a>(a: &'a Value, k: &str) -> Option<&'a str> {
     a.get(k).and_then(Value::as_str).filter(|s| !s.is_empty())
 }
@@ -166,7 +207,8 @@ fn call(vault: &Vault, scope: &Scope, actor: &Actor, name: &str, a: &Value) -> R
         "search_documents" => {
             let mut f = DocFilter { doc_type: arg(a, "doc_type").map(String::from), tag: arg(a, "tag").map(String::from), ..Default::default() };
             if let Some(q) = arg(a, "query") {
-                f.only = Some(dossier_core::search::search(vault, q, None).map_err(msg)?);
+                // Full-text search reads the document text: only for tokens that may read it.
+                f.only = Some(if scope.read_files { dossier_core::search::search(vault, q, None) } else { facts_search(vault, q) }.map_err(msg)?);
             }
             let limit = a.get("limit").and_then(Value::as_u64).unwrap_or(20).min(100) as usize;
             let docs: Vec<Value> = dossier_core::docs::list(vault, &f).map_err(msg)?.into_iter().filter(|d| scope.allows(d)).take(limit).map(|d| brief(&d)).collect();
@@ -176,7 +218,10 @@ fn call(vault: &Vault, scope: &Scope, actor: &Actor, name: &str, a: &Value) -> R
             let d = visible(vault, scope, arg(a, "id").unwrap_or_default())?;
             let mut v = brief(&d.doc);
             v["issuer"] = json!(d.doc.issuer);
-            v["summary"] = json!(d.summary);
+            if scope.read_files {
+                // The summary is written from the document text.
+                v["summary"] = json!(d.summary);
+            }
             v["notes"] = json!(d.notes);
             v["fields"] = json!(d.fields);
             v["file"] = json!({ "name": d.doc.file_name, "mime": d.doc.mime, "pages": d.doc.pages, "bytes": d.doc.size });
