@@ -69,7 +69,8 @@ export function InboxPage() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
-      if (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || e.ctrlKey || e.metaKey || !peek || busy) return;
+      // No busy check: quick presses must all count (the list updates at once; a repeat is harmless).
+      if (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || e.ctrlKey || e.metaKey || !peek || e.repeat) return;
       if (e.key === 'a' && tab !== 'imported') void act([peek], 'import');
       if (e.key === 'i' && tab === 'pending') void act([peek], 'ignore');
     };

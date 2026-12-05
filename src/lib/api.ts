@@ -258,6 +258,7 @@ export interface Settings {
   ai: AiConfig;
   auto_import: boolean;
   watch: boolean;
+  last_backup: string | null;
   app: AppSettings;
 }
 
@@ -369,6 +370,17 @@ export interface FormField {
   options: string[];
 }
 
+export interface BackupManifest {
+  format: number;
+  app_version: string;
+  vault_id: string;
+  vault_name: string;
+  created_at: string;
+  documents: number;
+  pages: number;
+  files: Record<string, string>;
+}
+
 export interface ClipIdea {
   kind: 'note' | 'document' | 'snippet';
   title: string;
@@ -439,6 +451,9 @@ export const api = {
   /** `formId`: the form's own document, so the AI also reads its printed labels and instructions. */
   aiFillForm: (fields: FormField[], docIds: string[], formId?: string) => invoke<Record<string, string>>('ai_fill_form', { fields, docIds, formId: formId ?? null }),
   clipIdea: (text: string) => invoke<ClipIdea>('clip_idea', { text }),
+  backupExport: (path: string) => invoke<{ path: string; files: number; bytes: number; millis: number }>('backup_export', { path }),
+  backupInspect: (path: string) => invoke<BackupManifest>('backup_inspect', { path }),
+  backupRestore: (path: string, dest: string) => invoke<Workspace>('backup_restore', { path, dest }),
 };
 
 /** Decrypted bytes come from the custom protocol, straight from memory. */

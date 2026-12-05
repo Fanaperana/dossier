@@ -1,5 +1,6 @@
-import { ArrowRight, CalendarClock, CalendarX2, Check, FolderSearch, Inbox, Layers, Package, Search, Sparkles, Upload } from 'lucide-react';
+import { ArrowRight, FileArchive, CalendarClock, CalendarX2, Check, FolderSearch, Inbox, Layers, Package, Search, Sparkles, Upload } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
+import { createBackup } from '@/components/backup';
 import { DocHover } from '@/components/hover-preview';
 import { pickFiles } from '@/components/sidebar';
 import { Button, Pill, SectionLabel, toneText } from '@/components/ui';
@@ -7,7 +8,7 @@ import { api, fileUrl, type DocSummary, type PackCheck } from '@/lib/api';
 import { GROUP_TONE, STATUS, iconByName } from '@/lib/meta';
 import { allDocs, useApp } from '@/lib/store';
 import { useToast } from '@/lib/toast';
-import { cn, day, daysUntil, plural, untilText } from '@/lib/utils';
+import { cn, day, daysUntil, message, plural, untilText } from '@/lib/utils';
 
 function Stat({ icon: Icon, label, value, tone, onClick }: { icon: typeof Layers; label: string; value: number; tone: string; onClick(): void }) {
   return (
@@ -53,6 +54,9 @@ export function HomePage() {
   }, [version]);
 
   const empty = facets.total === 0;
+  const [lastBackup, setLastBackup] = useState<string | null | undefined>(undefined);
+  useEffect(() => void api.settings().then((x) => setLastBackup(x.last_backup), () => {}), []);
+  const needsBackup = !empty && lastBackup !== undefined && (!lastBackup || Date.now() - new Date(lastBackup).getTime() > 30 * 86_400_000);
   return (
     <div className="h-full overflow-y-auto">
       <div className="mx-auto max-w-[980px] px-8 py-8">
@@ -79,6 +83,28 @@ export function HomePage() {
           />
         </form>
 
+        {needsBackup && (
+          <div className="mt-4 flex items-center gap-3 rounded-lg border border-amber/40 bg-amber-soft px-3 py-2 text-[13px]">
+            <FileArchive className="size-4 shrink-0 text-amber" />
+            <span className="flex-1">{lastBackup ? 'Your last backup is more than a month old.' : 'You have no backup yet.'} One encrypted file moves everything to a new PC.</span>
+            <Button
+              size="sm"
+              onClick={async () => {
+                try {
+                  const m = await createBackup(info.name);
+                  if (m) {
+                    toast(m);
+                    setLastBackup(new Date().toISOString());
+                  }
+                } catch (e) {
+                  toast(message(e), 'error');
+                }
+              }}
+            >
+              Create backup…
+            </Button>
+          </div>
+        )}
         {empty ? (
           <div className="mt-8 space-y-2">
             <SectionLabel>Get started</SectionLabel>

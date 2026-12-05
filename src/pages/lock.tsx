@@ -1,6 +1,7 @@
 import { open } from '@tauri-apps/plugin-dialog';
-import { ArrowLeft, Check, ChevronRight, Copy, FolderOpen, KeyRound, LoaderCircle, Lock, Plus, ShieldCheck, FolderLock } from 'lucide-react';
+import { ArchiveRestore, ArrowLeft, Check, ChevronRight, Copy, FolderOpen, KeyRound, LoaderCircle, Lock, Plus, ShieldCheck, FolderLock } from 'lucide-react';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { RestoreBackup } from '@/components/backup';
 import { Button, Field, Input } from '@/components/ui';
 import { api, type VaultInfo, type Workspace } from '@/lib/api';
 import { cn, message, relative, shortPath } from '@/lib/utils';
@@ -32,7 +33,7 @@ function strength(p: string) {
 
 export function LockScreen({ onUnlocked }: { onUnlocked(info: VaultInfo): void }) {
   const [workspaces, setWorkspaces] = useState<Workspace[] | null>(null);
-  const [mode, setMode] = useState<'unlock' | 'create'>('unlock');
+  const [mode, setMode] = useState<'unlock' | 'create' | 'restore'>('unlock');
   const [chosen, setChosen] = useState<Workspace | null>(null);
 
   const load = () =>
@@ -45,15 +46,29 @@ export function LockScreen({ onUnlocked }: { onUnlocked(info: VaultInfo): void }
   useEffect(load, []);
 
   if (!workspaces) return <Shell><LoaderCircle className="mx-auto size-5 animate-spin text-faint" /></Shell>;
-  if (mode === 'create') return <CreateVault canGoBack={workspaces.some((w) => w.exists)} onBack={() => setMode('unlock')} onUnlocked={onUnlocked} />;
+  if (mode === 'restore') {
+    return (
+      <Shell>
+        <RestoreBackup
+          onCancel={() => setMode(workspaces.some((w) => w.exists) ? 'unlock' : 'create')}
+          onRestored={(w) => {
+            setChosen({ ...w, exists: true });
+            setMode('unlock');
+            load();
+          }}
+        />
+      </Shell>
+    );
+  }
+  if (mode === 'create') return <CreateVault canGoBack={workspaces.some((w) => w.exists)} onBack={() => setMode('unlock')} onUnlocked={onUnlocked} onRestore={() => setMode('restore')} />;
   return (
     <Shell>
-      <Unlock workspaces={workspaces.filter((w) => w.exists)} chosen={chosen} onChoose={setChosen} onUnlocked={onUnlocked} onCreate={() => setMode('create')} onReload={load} />
+      <Unlock workspaces={workspaces.filter((w) => w.exists)} chosen={chosen} onChoose={setChosen} onUnlocked={onUnlocked} onCreate={() => setMode('create')} onRestore={() => setMode('restore')} onReload={load} />
     </Shell>
   );
 }
 
-function Unlock({ workspaces, chosen, onChoose, onUnlocked, onCreate, onReload }: { workspaces: Workspace[]; chosen: Workspace | null; onChoose(w: Workspace): void; onUnlocked(i: VaultInfo): void; onCreate(): void; onReload(): void }) {
+function Unlock({ workspaces, chosen, onChoose, onUnlocked, onCreate, onRestore, onReload }: { workspaces: Workspace[]; chosen: Workspace | null; onChoose(w: Workspace): void; onUnlocked(i: VaultInfo): void; onCreate(): void; onRestore(): void; onReload(): void }) {
   const [secret, setSecret] = useState('');
   const [recovery, setRecovery] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -141,11 +156,14 @@ function Unlock({ workspaces, chosen, onChoose, onUnlocked, onCreate, onReload }
           <Plus /> New vault
         </Button>
       </div>
+      <Button className="w-full" onClick={onRestore}>
+        <ArchiveRestore /> Restore a backup…
+      </Button>
     </form>
   );
 }
 
-function CreateVault({ canGoBack, onBack, onUnlocked }: { canGoBack: boolean; onBack(): void; onUnlocked(i: VaultInfo): void }) {
+function CreateVault({ canGoBack, onBack, onUnlocked, onRestore }: { canGoBack: boolean; onBack(): void; onUnlocked(i: VaultInfo): void; onRestore(): void }) {
   const [name, setName] = useState('Personal');
   const [path, setPath] = useState('');
   const [pathTouched, setPathTouched] = useState(false);
@@ -222,6 +240,9 @@ function CreateVault({ canGoBack, onBack, onUnlocked }: { canGoBack: boolean; on
             </Button>
           )}
           <h2 className="font-heading text-[15px] font-bold">Create a vault</h2>
+          <button type="button" onClick={onRestore} className="ml-auto flex items-center gap-1 text-[12px] text-signal hover:underline">
+            <ArchiveRestore className="size-3.5" /> Moving from another PC?
+          </button>
         </div>
         <p className="text-[12.5px] text-muted-foreground">One vault per area of life works well: Personal, Family, Business.</p>
         <Field label="Name">

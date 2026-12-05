@@ -18,3 +18,5 @@ Encrypted, local-first vault for personal documents. Brief: `docs/BRIEF.md`. Ris
 - New change kinds: add to `Change`, give them an audit name, and add a test.
 - Gate before commit: `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, `pnpm typecheck`.
 - Measure AI changes with `node scripts/fixtures/make.mjs` then `cargo run -p dossier-core --example sweep_bench -- tmp/fixtures`. Fixtures are fake people only.
+- Run the gate in its own target dir (`CARGO_TARGET_DIR=target/gate`): rust-analyzer and `tauri dev` share `target/` and lock or half-write files there, which shows up as "invalid metadata" or LNK1104.
+- UI tests from the user's side: `pnpm dev:app` (debug-only `tauri-plugin-mcp-bridge` on 127.0.0.1:9223), then the Tauri MCP server. Native file dialogs cannot be driven; call the command the dialog would trigger.

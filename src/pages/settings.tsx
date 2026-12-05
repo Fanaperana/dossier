@@ -1,5 +1,6 @@
 import { CircleAlert, CircleCheck, LoaderCircle, Monitor, Moon, Sun } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
+import { BackupCard } from '@/components/backup';
 import { Button, Field, Input, Pill, Select, Switch } from '@/components/ui';
 import { api, type AiConfig, type AiStatus, type AppSettings, type AuditEntry } from '@/lib/api';
 import { useApp } from '@/lib/store';
@@ -50,6 +51,9 @@ export function SettingsPage() {
   const [app, setApp] = useState<AppSettings | null>(null);
   const [autoImport, setAutoImport] = useState(false);
   const [watch, setWatch] = useState(false);
+  const [lastBackup, setLastBackup] = useState<string | null>(null);
+  const [disk, setDisk] = useState(info.disk_bytes);
+  useEffect(() => void api.lockState().then((l) => l.info && setDisk(l.info.disk_bytes)), []);
   const [status, setStatus] = useState<AiStatus | null>(null);
   const [checking, setChecking] = useState(false);
   const [theme, setThemeState] = useState<Theme>(storedTheme());
@@ -69,6 +73,7 @@ export function SettingsPage() {
       setApp(s.app);
       setAutoImport(s.auto_import);
       setWatch(s.watch);
+      setLastBackup(s.last_backup);
     });
     void check();
   }, []);
@@ -247,6 +252,18 @@ export function SettingsPage() {
           </div>
         </Card>
 
+        <Card title="Backup and new computer" description="Move your vault to another PC, or keep a copy somewhere safe. The backup stays encrypted.">
+          <BackupCard
+            vaultName={info.name}
+            lastBackup={lastBackup}
+            onDone={(m) => {
+              toast(m);
+              setLastBackup(new Date().toISOString());
+            }}
+            onError={(m) => toast(m, 'error')}
+          />
+        </Card>
+
         <Card title="This vault">
           <Row label="Location" hint={info.dir}>
             <span />
@@ -255,7 +272,7 @@ export function SettingsPage() {
             <span className="text-[13px] text-muted-foreground">{day(info.created_at)}</span>
           </Row>
           <Row label="Size on disk" hint="Encrypted files, thumbnails and the index.">
-            <span className="text-[13px] tabular-nums text-muted-foreground">{bytes(info.disk_bytes)}</span>
+            <span className="text-[13px] tabular-nums text-muted-foreground">{bytes(disk)}</span>
           </Row>
           <div className="rounded-md bg-muted px-3 py-2 text-[12px] text-muted-foreground">
             Back up this folder like any other. It is useless without your passphrase or recovery key. Keep the recovery key on paper, away from this PC.

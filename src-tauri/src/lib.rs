@@ -424,6 +424,7 @@ struct Settings {
     ai: AiConfig,
     auto_import: bool,
     watch: bool,
+    last_backup: Option<String>,
     app: AppSettings,
 }
 
@@ -433,7 +434,8 @@ async fn settings_get(st: State<'_, AppState>) -> Res<Settings> {
     let app = st.workspaces.lock().map_err(e)?.settings();
     blocking(move || {
         let auto = dossier_core::db::get_setting(&*v.conn()?, "auto_import")?.as_deref() == Some("true");
-        Ok(Settings { ai: dossier_core::jobs::ai_config(&v), auto_import: auto, watch: dossier_core::watch::enabled(&v), app })
+        let last_backup = dossier_core::db::get_setting(&*v.conn()?, "last_backup")?;
+        Ok(Settings { ai: dossier_core::jobs::ai_config(&v), auto_import: auto, watch: dossier_core::watch::enabled(&v), last_backup, app })
     })
     .await
 }
@@ -524,8 +526,12 @@ fn touch(st: State<AppState>) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
-        .plugin(tauri_plugin_dialog::init())
+    let builder = tauri::Builder::default().plugin(tauri_plugin_dialog::init());
+    // Debug builds only: lets the Tauri MCP server drive the window for end-to-end tests.
+    // Bound to 127.0.0.1, never in release builds.
+    #[cfg(debug_assertions)]
+    let builder = builder.plugin(tauri_plugin_mcp_bridge::init_with_config(tauri_plugin_mcp_bridge::Config::localhost_only()));
+    builder
         .register_asynchronous_uri_scheme_protocol("dossier", protocol::handle)
         .setup(|app| {
             let dir = app.path().app_config_dir()?;
@@ -596,6 +602,9 @@ pub fn run() {
             extras::ai_write,
             extras::ai_fill_form,
             extras::clip_idea,
+            extras::backup_export,
+            extras::backup_inspect,
+            extras::backup_restore,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Dossier");

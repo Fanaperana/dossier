@@ -199,3 +199,25 @@ mod tests {
         assert_eq!(super::percent_decode("100%"), "100%");
     }
 }
+
+/* Backup and restore -------------------------------------------------- */
+
+#[tauri::command]
+pub async fn backup_export(st: State<'_, AppState>, path: String) -> Res<dossier_core::backup::BackupReport> {
+    let v = st.vault()?;
+    blocking(move || dossier_core::backup::export(&v, Path::new(&path))).await
+}
+
+/// Read a backup's name and counts (works while locked; holds no document data).
+#[tauri::command]
+pub async fn backup_inspect(path: String) -> Res<dossier_core::backup::Manifest> {
+    blocking(move || dossier_core::backup::inspect(Path::new(&path))).await
+}
+
+/// Restore a backup into an empty folder and add it to the vault list (still locked).
+#[tauri::command]
+pub async fn backup_restore(st: State<'_, AppState>, path: String, dest: String) -> Res<crate::workspaces::Workspace> {
+    let d = dest.clone();
+    let m = blocking(move || dossier_core::backup::restore(Path::new(&path), Path::new(&d))).await?;
+    st.workspaces.lock().map_err(|e| e.to_string())?.upsert(&dest, &m.vault_name).map_err(|e| e.to_string())
+}

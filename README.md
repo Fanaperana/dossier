@@ -6,6 +6,17 @@ Passports, ID cards, driver's licences, tax forms, bank statements, bills, certi
 
 For one person (or a family) who is tired of searching for the same documents again and again. Everything stays on your PC: no account, no cloud.
 
+**Highlights**
+
+- 🔐 **Encrypted, local, yours**: XChaCha20-Poly1305 files, SQLCipher index, Argon2id passphrase plus a recovery key. No account, no cloud.
+- 🤖 **Files itself**: sweep your drives; a local vision model reads IDs, bills and tax forms in any language (Thai included) and fills in type, country, holder, number, dates and tags. 10 of 10 right on the test set.
+- 🔎 **Find in seconds**: keywords, meaning, `#tags`, or "proof of address"; hover any name for a preview; ask questions in plain words with **Ask Dossier**.
+- 📝 **Notion-like pages**: notes with `[[` links to documents and pages, backlinks, related items and AI writing.
+- 🧾 **PDF editor**: pages, signature, true redaction, and form filling from your vault.
+- 📦 **Packs**: visa, rental, KYC or tax checklists that export one PDF.
+- 💾 **Move to a new PC**: one encrypted `.dossier` backup, restored with your passphrase or recovery key.
+- 🤝 **Delegation**: give an AI agent access to only some documents over MCP.
+
 ![Documents with a Thai ID card open](docs/screenshot.png)
 
 | Home | A pack for a visa application |
@@ -15,6 +26,8 @@ For one person (or a family) who is tired of searching for the same documents ag
 | ![Page editor](docs/screenshot-page.png) | ![Ask](docs/screenshot-ask.png) |
 | **PDF form filled from the vault** | **Dark mode** |
 | ![PDF form fill](docs/screenshot-pdf-fill.png) | ![Dark mode](docs/screenshot-dark.png) |
+| **Hover preview** | **Restore a backup on a new PC** |
+| ![Hover preview](docs/screenshot-hover.png) | ![Restore](docs/screenshot-restore.jpg) |
 
 ## What it does
 
@@ -33,6 +46,7 @@ For one person (or a family) who is tired of searching for the same documents ag
 - **Clipboard**: paste anywhere in Dossier. Files copied in Explorer and screenshots go into the vault (the AI names them). Text gets a suggestion from the AI: a new page, an addition to a page, or a vault document, with title and tags. Copy a document link with `Ctrl C` (or the link button) and paste it into a page as a chip.
 - **PDF editor**: reorder, rotate, delete, duplicate and insert pages (also from other vault documents), extract or split pages into new documents; text boxes, highlights, boxes, ink, signature, image and date stamps; true redaction (redacted pages become images, so the hidden text is gone); fill PDF forms, or **Fill from my vault**: the AI reads the form and the documents of one person and proposes values for you to check. Every save keeps the old file as a version you can restore.
 - **Delegation**: an MCP server on `127.0.0.1` lets an AI agent (for example Claude) use part of the vault. Each token has a scope: some tags or types, facts only or full files, read-only or edit, and an end date. Documents outside the scope do not exist for the agent. Every call is in the audit log.
+- **Backup and new computer**: Settings → Create backup writes one `.dossier` file. On the new PC choose **Restore a backup…** on the first screen and open it with your passphrase or recovery key. The backup is the vault as it is on disk, never decrypted, and every file in it has a checksum, so a damaged copy is refused instead of restored half. Home reminds you when the last backup is older than a month.
 - **Workspaces**: several vaults (Personal, Family, Business), each with its own passphrase.
 
 ## Security
@@ -68,6 +82,8 @@ pnpm install
 export PATH="/c/Strawberry/perl/bin:$PATH"   # Git Bash; in PowerShell: $env:PATH = "C:\Strawberry\perl\bin;$env:PATH"
 pnpm tauri dev
 ```
+
+`pnpm dev:app` does the same with the debug-only MCP bridge for UI automation (see Tests).
 
 The first build compiles OpenSSL and takes about 10 to 15 minutes. Later builds take about 30 s.
 
@@ -109,7 +125,7 @@ docs/BRIEF.md       goal, limits and "done when"
 ## Tests and measurements
 
 ```
-cargo test --workspace                                   # 33 core + 3 MCP + 1 app tests
+cargo test --workspace                                   # 35 core + 3 MCP + 1 app tests
 cargo clippy --workspace --all-targets -- -D warnings
 pnpm typecheck
 node scripts/fixtures/make.mjs                           # 13 fake files: IDs (US, Thai), licence, W-2, bills,
@@ -118,6 +134,8 @@ cargo run -p dossier-core --example ask_bench -- tmp/fixtures     # 5 questions 
 node scripts/fixtures/make-form.mjs                      # a fake fillable visa form for the PDF editor
 node scripts/check-redact-paste.mjs                      # (app running) redaction removes text; screenshot paste
 ```
+
+End-to-end UI tests drive the real window from the user's side with the [Tauri MCP server](https://github.com/hypothesi/mcp-server-tauri): run `pnpm dev:app` (it loads `tauri-plugin-mcp-bridge`, debug builds only, bound to 127.0.0.1), then connect an MCP client to port 9223. `scripts/ui-tour*.mjs` do the same over the WebView2 debug port.
 
 Results on 2026-12-04 (RTX 3060 12 GB, `qwen3-vl:8b-instruct` + `qwen3:8b`):
 
@@ -131,6 +149,9 @@ Results on 2026-12-04 (RTX 3060 12 GB, `qwen3-vl:8b-instruct` + `qwen3:8b`):
 | Unlock | about 0.1 s |
 | MCP token limited to tax forms | sees 1 of 10 documents; the passport id answers "no document" |
 | Ask Dossier, 5 test questions (passport expiry, newest proof of address, visa readiness, Thai ID number, what expires in 3 months) | 5 of 5 right, 1.3 to 4 s each (about 14 s for the first, while the model loads) |
+| Backup of a 10-document vault with a page | one 1.1 MB file, 21 entries, 31 ms; 0 readable names, numbers or page text in it |
+| Restore on a "new PC" (other folder, vault removed from the list), open with the recovery key typed in lower case | 10 documents, the page and its link, PDF preview all intact (driven from the UI with the Tauri MCP server) |
+| Damaged backup (one byte changed) | refused, nothing left behind (unit test) |
 | PDF redaction, W-2 wages covered then saved | wage amounts gone from the saved file; old file kept as a version |
 | Paste a screenshot outside a text field | added as a new document (an identical file opens the existing one) |
 | Fill from my vault, fake 11-field visa form | 8 fields filled from one person's passport and licence, dates in the form's DD/MM/YYYY |

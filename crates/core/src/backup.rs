@@ -1,0 +1,216 @@
+//! Backup and restore: one `.dossier` file to move a vault to another PC.
+//!
+//! The file is a zip of the vault folder as it is on disk: `vault.json` (the data key wrapped
+//! by the passphrase and the recovery key), `index.db` (SQLCipher) and `blobs/` (each file
+//! encrypted). Nothing is decrypted to make it, so the backup is as safe as the vault: opening
+//! it needs the passphrase or the recovery key. `manifest.json` holds a BLAKE3 hash of every
+//! entry, so a damaged or changed backup is refused on restore.
+
+use std::collections::BTreeMap;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+use serde::{Deserialize, Serialize};
+
+use crate::error::{Error, Result};
+use crate::vault::Vault;
+
+pub const EXTENSION: &str = "dossier";
+const MANIFEST: &str = "manifest.json";
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Manifest {
+    pub format: u32,
+    pub app_version: String,
+    pub vault_id: String,
+    pub vault_name: String,
+    pub created_at: String,
+    pub documents: i64,
+    pub pages: i64,
+    /// Entry path -> BLAKE3 hex of its bytes.
+    pub files: BTreeMap<String, String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct BackupReport {
+    pub path: String,
+    pub files: usize,
+    pub bytes: u64,
+    pub millis: u128,
+}
+
+fn zip_err(e: impl std::fmt::Display) -> Error {
+    Error::Corrupt(format!("backup file: {e}"))
+}
+
+/// Write a backup of an unlocked vault. Writes are paused while the index is copied.
+pub fn export(vault: &Vault, out: &Path) -> Result<BackupReport> {
+    let start = Instant::now();
+    let tmp = out.with_extension("dossier.tmp");
+    let file = std::fs::File::create(&tmp)?;
+    let mut z = zip::ZipWriter::new(file);
+    // Encrypted data does not compress: store it as it is.
+    let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored).large_file(true);
+    let mut files = BTreeMap::new();
+    let mut add = |z: &mut zip::ZipWriter<std::fs::File>, name: &str, bytes: &[u8]| -> Result<()> {
+        z.start_file(name, opts).map_err(zip_err)?;
+        z.write_all(bytes)?;
+        files.insert(name.to_string(), blake3::hash(bytes).to_hex().to_string());
+        Ok(())
+    };
+    let dir = vault.dir().to_path_buf();
+    let (documents, pages) = {
+        // Hold the index lock: no change can land between the checkpoint and the copy.
+        let conn = vault.conn()?;
+        conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
+        let docs: i64 = conn.query_row("SELECT count(*) FROM documents", [], |r| r.get(0))?;
+        let pages: i64 = conn.query_row("SELECT count(*) FROM pages", [], |r| r.get(0))?;
+        add(&mut z, crate::keyfile::FILE_NAME, &std::fs::read(dir.join(crate::keyfile::FILE_NAME))?)?;
+        add(&mut z, crate::db::FILE_NAME, &std::fs::read(dir.join(crate::db::FILE_NAME))?)?;
+        (docs, pages)
+    };
+    // Blobs never change once written (their name is their content), so no lock is needed.
+    let blobs = dir.join("blobs");
+    if blobs.is_dir() {
+        for e in walkdir::WalkDir::new(&blobs).sort_by_file_name().into_iter().filter_map(|e| e.ok()).filter(|e| e.file_type().is_file()) {
+            if e.path().extension().is_some_and(|x| x == "tmp") {
+                continue;
+            }
+            let rel = e.path().strip_prefix(&dir).map_err(|_| Error::Corrupt("blob path".into()))?;
+            let name = rel.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/");
+            add(&mut z, &name, &std::fs::read(e.path())?)?;
+        }
+    }
+    let manifest = Manifest {
+        format: 1,
+        app_version: env!("CARGO_PKG_VERSION").into(),
+        vault_id: vault.id(),
+        vault_name: vault.name(),
+        created_at: crate::now(),
+        documents,
+        pages,
+        files: files.clone(),
+    };
+    z.start_file(MANIFEST, opts).map_err(zip_err)?;
+    z.write_all(&serde_json::to_vec_pretty(&manifest)?)?;
+    z.finish().map_err(zip_err)?;
+    std::fs::rename(&tmp, out)?;
+    let bytes = std::fs::metadata(out)?.len();
+    let conn = vault.conn()?;
+    crate::db::set_setting(&conn, "last_backup", &manifest.created_at)?;
+    crate::change::audit(&conn, &crate::change::Actor::User, "backup.export", Some(&out.display().to_string()), Some(&format!("{} files", files.len())))?;
+    Ok(BackupReport { path: out.display().to_string(), files: files.len(), bytes, millis: start.elapsed().as_millis() })
+}
+
+fn open(path: &Path) -> Result<zip::ZipArchive<std::fs::File>> {
+    let f = std::fs::File::open(path).map_err(|_| Error::NotFound(format!("{}", path.display())))?;
+    zip::ZipArchive::new(f).map_err(|_| Error::Invalid("this is not a Dossier backup file".into()))
+}
+
+/// What a backup holds, without the passphrase (names and counts only, no document data).
+pub fn inspect(path: &Path) -> Result<Manifest> {
+    let mut z = open(path)?;
+    let mut s = String::new();
+    z.by_name(MANIFEST).map_err(|_| Error::Invalid("this is not a Dossier backup file".into()))?.read_to_string(&mut s)?;
+    let m: Manifest = serde_json::from_str(&s).map_err(|e| Error::Corrupt(format!("backup manifest: {e}")))?;
+    if m.format != 1 {
+        return Err(Error::Invalid(format!("backup format {} is newer than this app", m.format)));
+    }
+    Ok(m)
+}
+
+/// Only the vault's own files may come out of a backup (no `..`, no other paths).
+fn allowed(name: &str) -> bool {
+    if name == crate::keyfile::FILE_NAME || name == crate::db::FILE_NAME {
+        return true;
+    }
+    let parts: Vec<&str> = name.split('/').collect();
+    parts.len() == 3 && parts[0] == "blobs" && parts[1].len() == 2 && parts.iter().skip(1).all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+/// Restore into an empty (or new) folder and check every file against the manifest.
+/// The vault stays locked: open it with its passphrase or recovery key afterwards.
+pub fn restore(path: &Path, dest: &Path) -> Result<Manifest> {
+    let manifest = inspect(path)?;
+    if dest.join(crate::keyfile::FILE_NAME).exists() {
+        return Err(Error::Invalid(format!("a vault already exists in {}", dest.display())));
+    }
+    if dest.is_dir() && std::fs::read_dir(dest)?.next().is_some() {
+        return Err(Error::Invalid(format!("{} is not empty; choose an empty folder", dest.display())));
+    }
+    std::fs::create_dir_all(dest)?;
+    let result = (|| -> Result<()> {
+        let mut z = open(path)?;
+        for (name, want) in &manifest.files {
+            if !allowed(name) {
+                return Err(Error::Corrupt(format!("unexpected file {name} in the backup")));
+            }
+            let mut bytes = Vec::new();
+            z.by_name(name).map_err(|_| Error::Corrupt(format!("{name} is missing from the backup")))?.read_to_end(&mut bytes).map_err(|_| Error::Corrupt(format!("{name} is damaged in the backup")))?;
+            if &blake3::hash(&bytes).to_hex().to_string() != want {
+                return Err(Error::Corrupt(format!("{name} is damaged in the backup")));
+            }
+            let target: PathBuf = name.split('/').fold(dest.to_path_buf(), |p, part| p.join(part));
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::write(target, bytes)?;
+        }
+        Ok(())
+    })();
+    if let Err(e) = result {
+        // Leave nothing half-restored behind.
+        let _ = std::fs::remove_dir_all(dest);
+        return Err(e);
+    }
+    Ok(manifest)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::change::{apply, Actor, Change};
+
+    #[test]
+    fn export_restore_unlock_and_reject_tampering() {
+        let (_d, v) = crate::vault::test_vault();
+        let id = crate::docs::insert_for_test(&v, "Passport of JANESECRET", "passport");
+        apply(&v, &Actor::User, Change::SavePage { page: crate::pages::PageInput { title: "Trip".into(), body: format!("[[file:{id}|pass]]"), ..Default::default() } }).unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let file = out.path().join("Test.dossier");
+        let r = export(&v, &file).unwrap();
+        assert!(r.files >= 3);
+        // The backup holds no readable document text.
+        assert!(!std::fs::read(&file).unwrap().windows(10).any(|w| w == b"JANESECRET"));
+        let m = inspect(&file).unwrap();
+        assert_eq!((m.documents, m.pages, m.vault_name.as_str()), (1, 1, "Test"));
+
+        // Restore on the "new PC" and unlock with the same passphrase.
+        let dest = out.path().join("restored");
+        restore(&file, &dest).unwrap();
+        let v2 = Vault::unlock(&dest, "test passphrase").unwrap();
+        assert_eq!(crate::docs::get(&v2, &id).unwrap().text, "Passport of JANESECRET");
+        assert_eq!(crate::pages::list(&v2, None).unwrap().len(), 1);
+        assert!(Vault::unlock(&dest, "wrong passphrase").is_err());
+        assert!(restore(&file, &dest).is_err(), "never restores over a vault");
+
+        // Flip one byte of a blob: restore refuses and leaves nothing behind.
+        let mut bytes = std::fs::read(&file).unwrap();
+        let blob = m.files.keys().find(|k| k.starts_with("blobs/")).unwrap().clone();
+        let mut z = zip::ZipArchive::new(std::io::Cursor::new(bytes.clone())).unwrap();
+        let start = z.by_name(&blob).unwrap().data_start().unwrap() as usize;
+        bytes[start + 40] ^= 0xFF;
+        let bad = out.path().join("bad.dossier");
+        std::fs::write(&bad, bytes).unwrap();
+        let dest2 = out.path().join("restored2");
+        assert!(matches!(restore(&bad, &dest2), Err(Error::Corrupt(_))));
+        assert!(!dest2.exists());
+    }
+
+    #[test]
+    fn only_vault_paths_are_allowed() {
+        assert!(allowed("vault.json") && allowed("index.db") && allowed("blobs/ab/ab12"));
+        assert!(!allowed("../evil") && !allowed("blobs/../x") && !allowed("blobs/ab/../../x") && !allowed("other.exe"));
+    }
+}

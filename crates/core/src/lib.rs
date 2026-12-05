@@ -6,6 +6,7 @@
 
 pub mod ai;
 pub mod assistant;
+pub mod backup;
 pub mod blobs;
 pub mod change;
 pub mod countries;
