@@ -165,7 +165,7 @@ pub fn sources(vault: &Vault) -> Result<Vec<Source>> {
 }
 
 /// Absolute path without the `\\?\` prefix that `canonicalize` adds on Windows.
-fn dunce(p: &Path) -> std::path::PathBuf {
+pub(crate) fn dunce(p: &Path) -> std::path::PathBuf {
     let c = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
     let s = c.display().to_string();
     std::path::PathBuf::from(s.strip_prefix(r"\\?\").unwrap_or(&s))

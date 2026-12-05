@@ -470,7 +470,9 @@ mod tests {
         let s = shared(&v);
         let src = tempfile::tempdir().unwrap();
         let body = "Electricity bill. Account number 5501234567. Amount due 129.46. Billing period, service address, due date. ".repeat(12);
-        let first = src.path().join("bill.txt");
+        // Paths as the scanner stores them (macOS /var is /private/var; CI temp folders use short names).
+        let root = crate::scan::dunce(src.path());
+        let first = root.join("bill.txt");
         std::fs::write(&first, &body).unwrap();
         crate::scan::add_source(&v, &src.path().display().to_string()).unwrap();
         crate::scan::sweep(&v, &|| false, |_| {}).unwrap();
@@ -480,7 +482,7 @@ mod tests {
         apply(&v, &Actor::User, Change::DeleteDoc { id: doc }).unwrap();
         // Not back in "To review", and a copy of the same file found by a sweep is skipped too.
         assert_eq!(state_of(&v, &first), ("ignored".into(), Some(crate::docs::DELETED_REASON.into())));
-        let copy = src.path().join("bill (copy).txt");
+        let copy = root.join("bill (copy).txt");
         std::fs::write(&copy, &body).unwrap();
         crate::scan::sweep(&v, &|| false, |_| {}).unwrap();
         while process_one(&s, None).unwrap() {}
