@@ -78,15 +78,57 @@ pub fn extract(bytes: &[u8], ext: &str) -> Result<Extracted> {
 fn image(bytes: &[u8], ext: &str) -> Result<Extracted> {
     use crate::winrt;
     let img = winrt::decode(bytes)?;
-    let text = winrt::ocr(&img.bitmap(OCR_PX)?)?;
+    let mut text = winrt::ocr(&img.bitmap(OCR_PX)?)?;
+    // A page photographed sideways or upside down (no EXIF tag, or a wrong one) reads as
+    // fragments: try the other three ways up and keep the one that reads as words.
+    let mut turns = 0;
+    if let Some((t, better)) = best_turn(&img, word_score(&text))? {
+        turns = t;
+        text = better;
+    }
     Ok(Extracted {
         text,
         pages: 1,
-        thumb: Some(img.jpeg(THUMB_PX)?),
-        view: if WEB_IMAGES.contains(&ext) { None } else { Some(img.jpeg(VIEW_PX)?) },
-        page_images: vec![img.jpeg(VISION_PX)?],
+        thumb: Some(img.jpeg_turned(THUMB_PX, turns)?),
+        view: if WEB_IMAGES.contains(&ext) && turns == 0 { None } else { Some(img.jpeg_turned(VIEW_PX, turns)?) },
+        page_images: vec![img.jpeg_turned(VISION_PX, turns)?],
         method: "ocr",
     })
+}
+
+/// Longest side for the quick orientation passes.
+#[cfg(windows)]
+const PROBE_PX: u32 = 1600;
+
+/// The quarter turn (1-3) that reads clearly better than the image as it is (`upright` is the
+/// word score of its OCR text), with its full OCR text. Windows OCR still reads some upside-down
+/// text (about 60% of the words), so the margin is a ratio, not a floor.
+#[cfg(windows)]
+fn best_turn(img: &crate::winrt::Image, upright: usize) -> Result<Option<(u8, String)>> {
+    use crate::winrt;
+    let mut best = (0u8, upright);
+    for t in 1..4u8 {
+        let s = word_score(&winrt::ocr_quick(&img.bitmap_turned(PROBE_PX, t)?)?);
+        if s > best.1 {
+            best = (t, s);
+        }
+    }
+    if best.0 == 0 || (best.1 as f64) < upright as f64 * 1.3 + 10.0 {
+        return Ok(None);
+    }
+    let text = winrt::ocr(&img.bitmap_turned(OCR_PX, best.0)?)?;
+    Ok((word_score(&text) > upright).then_some((best.0, text)))
+}
+
+/// Letters in word-like tokens (3 or more letters or digits). Text read from a turned page is
+/// mostly short fragments and stray marks, so this tells an upright page from a turned one.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn word_score(s: &str) -> usize {
+    s.split_whitespace()
+        .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()))
+        .filter(|w| w.chars().filter(|c| c.is_alphanumeric()).count() >= 3 && w.chars().all(|c| c.is_alphanumeric() || "-/.,:'".contains(c)))
+        .map(|w| w.chars().filter(|c| c.is_alphanumeric()).count())
+        .sum()
 }
 
 #[cfg(not(windows))]
@@ -96,11 +138,14 @@ fn image(_: &[u8], _: &str) -> Result<Extracted> {
 
 /// The text layer first; OCR of rendered pages when the text layer is thin (a scan).
 fn pdf(bytes: &[u8]) -> Result<Extracted> {
-    let layer = pdf_text_layer(bytes).unwrap_or_default();
+    // A password the user gave for this file (memory only; see `locked_pdf`).
+    let password = crate::locked_pdf::password_for(bytes);
+    let pw = password.as_ref().map(|p| p.as_str());
+    let layer = pdf_text_layer(bytes, pw).unwrap_or_default();
     #[cfg(windows)]
     {
         use crate::winrt;
-        let (count, pngs) = winrt::render_pdf(bytes, VISION_PX, MAX_PAGES)?;
+        let (count, pngs) = winrt::render_pdf_with(bytes, pw, VISION_PX, MAX_PAGES)?;
         let mut page_images = Vec::new();
         let mut ocr_text = String::new();
         let thin = letters(&layer) < 60 * count.min(MAX_PAGES) as usize;
@@ -120,7 +165,7 @@ fn pdf(bytes: &[u8]) -> Result<Extracted> {
         }
         // Rendering at 1280 px is too small for OCR of fine print: re-render big when needed.
         if thin && letters(&ocr_text) < 40 {
-            let (_, big) = winrt::render_pdf(bytes, OCR_PX, MAX_PAGES)?;
+            let (_, big) = winrt::render_pdf_with(bytes, pw, OCR_PX, MAX_PAGES)?;
             ocr_text.clear();
             for png in &big {
                 ocr_text.push_str(&winrt::ocr(&winrt::decode(png)?.bitmap(OCR_PX)?)?);
@@ -141,9 +186,13 @@ fn letters(s: &str) -> usize {
 }
 
 /// The PDF text layer. `pdf-extract` can panic on odd files, so it runs behind `catch_unwind`.
-fn pdf_text_layer(bytes: &[u8]) -> Option<String> {
+fn pdf_text_layer(bytes: &[u8], password: Option<&str>) -> Option<String> {
     let owned = bytes.to_vec();
-    let r = std::panic::catch_unwind(move || pdf_extract::extract_text_from_mem(&owned));
+    let pw = password.map(|p| zeroize::Zeroizing::new(p.to_string()));
+    let r = std::panic::catch_unwind(move || match &pw {
+        Some(p) => pdf_extract::extract_text_from_mem_encrypted(&owned, p),
+        None => pdf_extract::extract_text_from_mem(&owned),
+    });
     match r {
         Ok(Ok(t)) => Some(t.chars().take(200_000).collect()),
         _ => None,
@@ -216,6 +265,29 @@ mod tests {
         }
         let t = office_text(buf.get_ref(), "docx").unwrap();
         assert_eq!(t, "Employment verification\nLine two\n");
+    }
+
+    #[test]
+    fn word_score_counts_words_not_fragments() {
+        assert_eq!(word_score("Electricity bill, Account 5550-1234"), 11 + 4 + 7 + 8);
+        assert_eq!(word_score("l ' i. ~ :: ,1 ;"), 0);
+    }
+
+    /// A page photographed sideways (pixels turned, no EXIF tag) is read upright.
+    #[cfg(windows)]
+    #[test]
+    fn a_sideways_photo_is_turned_upright() {
+        use crate::winrt;
+        let (_, pages) = winrt::render_pdf(&crate::locked_pdf::tests::bill_pdf(false), 1400, 1).unwrap();
+        let upright = winrt::decode(&pages[0]).unwrap();
+        for turn in [1u8, 2, 3] {
+            let photo = winrt::encode_jpeg(&upright.bitmap_turned(1400, turn).unwrap()).unwrap();
+            let ex = extract(&photo, "jpg").unwrap();
+            assert!(ex.text.contains("Northwind Electric"), "turn {turn}: {}", ex.text);
+            // The thumbnail is upright too: portrait like the page, not landscape.
+            let thumb = winrt::decode(ex.thumb.as_ref().unwrap()).unwrap();
+            assert!(thumb.height > thumb.width, "turn {turn}");
+        }
     }
 
     #[test]

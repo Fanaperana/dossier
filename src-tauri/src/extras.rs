@@ -221,3 +221,49 @@ pub async fn backup_restore(st: State<'_, AppState>, path: String, dest: String)
     let m = blocking(move || dossier_core::backup::restore(Path::new(&path), Path::new(&d))).await?;
     st.workspaces.lock().map_err(|e| e.to_string())?.upsert(&dest, &m.vault_name).map_err(|e| e.to_string())
 }
+
+/* Password-protected PDFs --------------------------------------------- */
+// The password is checked, then kept in memory for a few minutes so the worker can render and
+// OCR the pages. It is never stored; the vault keeps the original encrypted file.
+
+/// True when a vault document is a PDF that needs a password before it can be read.
+#[tauri::command]
+pub async fn doc_needs_password(st: State<'_, AppState>, id: String) -> Res<bool> {
+    let v = st.vault()?;
+    blocking(move || {
+        let (blob, ..) = dossier_core::docs::blob_names(&v, &id)?;
+        Ok(dossier_core::locked_pdf::needs_password(&v.blobs.get(&blob)?))
+    })
+    .await
+}
+
+/// Read a protected Inbox PDF with the password the user typed.
+#[tauri::command]
+pub async fn inbox_unlock_pdf(st: State<'_, AppState>, id: String, password: String) -> Res<()> {
+    let v = st.vault()?;
+    blocking(move || {
+        let (c, _) = dossier_core::inbox::get(&v, &id)?;
+        let bytes = std::fs::read(&c.path).map_err(|_| dossier_core::Error::NotFound(format!("the file {} was moved or deleted", c.path)))?;
+        dossier_core::locked_pdf::remember(&bytes, &password)?;
+        dossier_core::change::apply(&v, &Actor::User, dossier_core::change::Change::RetryCandidate { id })?;
+        Ok(())
+    })
+    .await?;
+    st.with_jobs(|j| j.wake());
+    Ok(())
+}
+
+/// Read a protected PDF that is already in the vault with the password the user typed.
+#[tauri::command]
+pub async fn doc_unlock_pdf(st: State<'_, AppState>, id: String, password: String) -> Res<()> {
+    let v = st.vault()?;
+    blocking(move || {
+        let (blob, ..) = dossier_core::docs::blob_names(&v, &id)?;
+        dossier_core::locked_pdf::remember(&v.blobs.get(&blob)?, &password)?;
+        dossier_core::change::apply(&v, &Actor::User, dossier_core::change::Change::RereadDoc { id })?;
+        Ok(())
+    })
+    .await?;
+    st.with_jobs(|j| j.wake());
+    Ok(())
+}

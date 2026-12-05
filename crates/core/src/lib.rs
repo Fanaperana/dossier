@@ -22,6 +22,7 @@ pub mod inbox;
 pub mod jobs;
 pub mod keyfile;
 pub mod lease;
+pub mod locked_pdf;
 pub mod model;
 pub mod packs;
 pub mod pages;

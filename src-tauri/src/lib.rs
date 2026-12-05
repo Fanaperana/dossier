@@ -77,6 +77,7 @@ impl AppState {
             drop(s.lease.take());
             drop(s);
         }
+        dossier_core::locked_pdf::forget_all();
     }
 }
 
@@ -638,6 +639,9 @@ pub fn run() {
             extras::backup_export,
             extras::backup_inspect,
             extras::backup_restore,
+            extras::doc_needs_password,
+            extras::inbox_unlock_pdf,
+            extras::doc_unlock_pdf,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Dossier");

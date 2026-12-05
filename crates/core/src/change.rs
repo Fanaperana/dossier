@@ -53,6 +53,10 @@ pub enum Change {
     SavePage { page: crate::pages::PageInput },
     DeletePage { id: String },
     RestoreVersion { doc_id: String, version: i64 },
+    /// Read an Inbox file that failed again (for example after its PDF password was given).
+    RetryCandidate { id: String },
+    /// Read a vault document's file again (text, pages) and queue it for the AI.
+    RereadDoc { id: String },
 }
 
 impl Change {
@@ -79,6 +83,8 @@ impl Change {
             Change::SavePage { .. } => "page.save",
             Change::DeletePage { .. } => "page.delete",
             Change::RestoreVersion { .. } => "doc.version.restore",
+            Change::RetryCandidate { .. } => "inbox.retry",
+            Change::RereadDoc { .. } => "doc.reread",
         }
     }
 
@@ -97,6 +103,7 @@ impl Change {
             Change::SavePage { page } => Some(if page.id.is_empty() { page.title.clone() } else { page.id.clone() }),
             Change::DeletePage { id } => Some(id.clone()),
             Change::RestoreVersion { doc_id, .. } => Some(doc_id.clone()),
+            Change::RetryCandidate { id } | Change::RereadDoc { id } => Some(id.clone()),
         }
     }
 
@@ -195,6 +202,14 @@ pub fn apply(vault: &Vault, actor: &Actor, change: Change) -> Result<Value> {
         }
         Change::RestoreVersion { doc_id, version } => {
             crate::files::restore_version(vault, &doc_id, version)?;
+            json!({})
+        }
+        Change::RetryCandidate { id } => {
+            crate::locked_pdf::retry_candidate(vault, &id)?;
+            json!({})
+        }
+        Change::RereadDoc { id } => {
+            crate::locked_pdf::reread_doc(vault, &id)?;
             json!({})
         }
     };
