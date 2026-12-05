@@ -16,6 +16,7 @@ For one person (or a family) who is tired of searching for the same documents ag
 - 📦 **Packs**: visa, rental, KYC or tax checklists that export one PDF.
 - 💾 **Move to a new PC**: one encrypted `.dossier` backup, restored with your passphrase or recovery key.
 - 🤝 **Delegation**: give an AI agent access to only some documents over MCP.
+- ✅ **Tested and specified**: 136 user checks run in the real window, a formal spec with Kani proofs, model checking of locking and restore, and property tests.
 
 ![Documents with a Thai ID card open](docs/screenshot.png)
 
@@ -114,18 +115,22 @@ crates/core/        vault, crypto, index, sweep, extraction, AI, search, packs, 
   examples/         sweep_bench (filing accuracy), ask_bench (assistant), understand_one (one file),
                     pdf_peek (render an export)
 crates/mcp/         MCP server (axum) for delegated access, with tests
+crates/pure/        the security and data rules as dependency-free functions, with Kani proofs
 src-tauri/          Tauri v2 shell: commands, dossier:// protocol, auto-lock, MCP host
 src/                React 19 + Tailwind 4 UI (SparseCore Runbook look)
   components/editor CodeMirror + Markdoc page editor, [[ link picker, AI writing, Word export
   components/pdf    PDF editor (pdf.js to show, pdf-lib to write)
 scripts/fixtures/   generator for FAKE test documents (truth.json)
+formal/             model checker + models (lock lifecycle, crash-safe restore), TLA+, Kani runner
 docs/BRIEF.md       goal, limits and "done when"
+docs/SPEC.md        formal specification: state, operations, invariants, trusted base
+docs/TEST-PLAN.md   the user test plan; results in docs/test-runs/
 ```
 
 ## Tests and measurements
 
 ```
-cargo test --workspace                                   # 35 core + 3 MCP + 1 app tests
+cargo test --workspace                                   # 42 core (incl. property tests) + 4 MCP + 6 pure + 6 model + 1 app
 cargo clippy --workspace --all-targets -- -D warnings
 pnpm typecheck
 node scripts/fixtures/make.mjs                           # 13 fake files: IDs (US, Thai), licence, W-2, bills,
@@ -134,6 +139,28 @@ cargo run -p dossier-core --example ask_bench -- tmp/fixtures     # 5 questions 
 node scripts/fixtures/make-form.mjs                      # a fake fillable visa form for the PDF editor
 node scripts/check-redact-paste.mjs                      # (app running) redaction removes text; screenshot paste
 ```
+
+**User test pass.** `docs/TEST-PLAN.md` lists 136 checks in 14 areas (vault and lock, sources, inbox,
+documents, pages, Ask, packs, PDF editor, clipboard, delegation, settings, backup, global, edge cases such as
+Thai and emoji names, an 81 MB file, password-protected and damaged files, double clicks). All were run in
+the real window on 2026-12-05: **101 pass, 26 failed and were fixed, 0 fail, 9 not drivable** (native file
+dialogs, print and OS drag-drop; for each, the command behind the dialog was run instead). Results per check:
+`docs/test-runs/`.
+
+**Formal verification.** `docs/SPEC.md` states the invariants. They are checked four ways (results in
+`formal/RESULTS.md`):
+
+- 12 Kani bounded proofs, all passing, of the pure rules in `crates/pure`, which the core calls: restore paths
+  never leave the vault, recovery keys, dates, links, tags, expiry status, token scopes, loopback-only AI.
+- Exhaustive model checking of the lock/unlock/auto-lock lifecycle (2,293 states) and of restore under power
+  loss (52 states). Each model's pre-fix version must fail, and it does.
+- Property tests on the real crypto, storage, backup and MCP server.
+- The same two models in TLA+ (`formal/tla`).
+
+Model checking found three real bugs, all fixed: Lock racing Unlock (the app could show Unlocked with no vault,
+and MCP could outlive the lock), auto-lock locking a vault right after it was unlocked, and a restore that
+left a half vault after a power cut. Writing the proofs found two more: `# #tax` saved as a second spelling
+of the tag `tax`, and `[[[[file:x]]` not read as a link.
 
 End-to-end UI tests drive the real window from the user's side with the [Tauri MCP server](https://github.com/hypothesi/mcp-server-tauri): run `pnpm dev:app` (it loads `tauri-plugin-mcp-bridge`, debug builds only, bound to 127.0.0.1), then connect an MCP client to port 9223. `scripts/ui-tour*.mjs` do the same over the WebView2 debug port.
 
@@ -161,7 +188,7 @@ The test documents are clean renders, so real phone photos (blur, glare, folds) 
 ## Known limits
 
 - Windows only for now (OCR, image and PDF rendering). The core compiles elsewhere but cannot read images there.
-- Password-protected PDFs are not read and not merged into exports.
+- Password-protected PDFs are not read and not merged into exports (they are listed with a clear reason).
 - In a merged PDF export, Office files become plain text pages in Helvetica; characters outside Latin-1 (Thai, for example) show as `?`. The zip export keeps the original files.
 - HEIC photos need the Windows HEIF extension.
 - The AI can be wrong (for example the holder of a Thai house registration). Values you type are never overwritten by a new AI run.
@@ -172,6 +199,7 @@ The test documents are clean renders, so real phone photos (blur, glare, folds) 
 - The PDF editor writes Thai text without complex shaping, so combining marks can sit slightly off. Freehand ink can be moved, not resized.
 - Word documents are edited as pages and exported again; the original layout (fonts, images, page setup) is not kept.
 - The page editor's Word export has no images, and tables are plain.
+- The formal proofs are bounded (input sizes in `formal/RESULTS.md`) and cover the core rules, not the UI, OCR or AI quality. The TLA+ models have not been run with TLC; the same models are checked by `formal/models`.
 
 ## License
 

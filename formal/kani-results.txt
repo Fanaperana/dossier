@@ -1,0 +1,12 @@
+backup::proofs::p1_restore_never_escapes_the_vault | VERIFICATION:- SUCCESSFUL |  | 2 of 2 cover properties satisfied | 18s
+dates::proofs::p3_only_real_dates | VERIFICATION:- SUCCESSFUL |  | 2 of 2 cover properties satisfied | 812s
+dates::proofs::p3_february | VERIFICATION:- SUCCESSFUL |  |  | 2s
+recovery::proofs::p2_base32_shape | VERIFICATION:- SUCCESSFUL |  |  | 4s
+recovery::proofs::p2_typed_key_normalizes_back | VERIFICATION:- SUCCESSFUL |  |  | 2s
+recovery::proofs::p2_normalize_idempotent | VERIFICATION:- SUCCESSFUL |  |  | 1s
+status::proofs::p6_status_ranges_and_monotone | VERIFICATION:- SUCCESSFUL |  |  | 1s
+net::proofs::p8_ai_only_on_this_pc | VERIFICATION:- SUCCESSFUL |  | 3 of 3 cover properties satisfied | 21s
+scope::proofs::p7_scope_never_leaks | VERIFICATION:- SUCCESSFUL |  | 1 of 1 cover properties satisfied | 110s
+links::proofs::p4_links_never_panic | VERIFICATION:- SUCCESSFUL |  | 1 of 1 cover properties satisfied | 322s
+tags::proofs::p5_tags_canonical | VERIFICATION:- SUCCESSFUL |  | 1 of 1 cover properties satisfied | 133s
+links::proofs::p4_links_well_formed | VERIFICATION:- SUCCESSFUL |  | 2 of 2 cover properties satisfied | 735s

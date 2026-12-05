@@ -87,8 +87,9 @@ These are assumed, not verified here: the RustCrypto `chacha20poly1305`, `argon2
 crates, SQLCipher and OpenSSL, the Rust compiler and standard library, Windows and WebView2, and
 Ollama (whose output is treated as untrusted input: it is parsed and cleaned, never executed).
 
-- **K** proofs are bounded: inputs up to the sizes stated in each harness (for example a symbolic
-  prefix plus up to 6 symbolic characters). Every harness has `kani::cover!` checks proving that
+- **K** proofs are bounded: inputs up to the sizes stated in each harness and listed in
+  `formal/RESULTS.md` (for example 12 bytes for restore paths, 10 for dates, every Unicode
+  character for recovery-key normalization). Every harness has `kani::cover!` checks proving that
   the interesting cases (an allowed path, a parsed date, a found link) are actually reached, so
   the proofs are not vacuous.
 - **M** models abstract the code: each step names the line it stands for, but the mapping is checked
@@ -108,6 +109,8 @@ Ollama (whose output is treated as untrusted input: it is parsed and cleaned, ne
 | M (S2) | Auto-lock could lock a vault right after it was unlocked (idle time read from the lock-screen wait) | `last_activity` refreshed before the session is visible; auto-lock decides under `transition` |
 | M (B1) | A power cut during restore left a half vault that also blocked a retry ("folder not empty"); on error the user's chosen empty folder was deleted | Staged restore into `D'.restoring` + one rename; only the staging folder is ever removed |
 | T (writing P4) | `[[[[file:x]]` (extra brackets) gave no link | Innermost `[[` is used |
+| T (user test pass, P8) | `http://[::1]:11434` was refused: the host was cut at the first colon | Byte comparison against the three hosts; P8 covers IPv6 |
+| K (making P5 provable) | `# #tax` was stored as the tag `#tax` (shown `##tax`), a second spelling of `tax`: only one `#` run was stripped | Leading `#` and spaces in any mix are dropped; P5 proves idempotence and no leading `#` |
 
 ## 7. How to re-run
 
