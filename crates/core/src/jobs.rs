@@ -163,13 +163,19 @@ fn run(s: &Shared) {
             return;
         }
         if s.paused.load(Ordering::SeqCst) {
-            set(s, |p| p.phase = "paused".into());
+            let queued = queued_count(&s.vault);
+            set(s, |p| {
+                p.phase = "paused".into();
+                p.queued = queued;
+            });
             wait(s, Duration::from_secs(3600));
             continue;
         }
-        // Refresh the AI handle and its status every 60 s.
+        // Refresh the AI handle and its status every 60 s (every 10 s while it is not ready, so
+        // a busy or just-started Ollama is picked up soon).
         let changed = s.ai_changed.swap(false, Ordering::SeqCst);
-        if changed || ai.as_ref().is_none_or(|(_, _, _, t)| t.elapsed() > Duration::from_secs(60)) {
+        let every = |ok: bool| Duration::from_secs(if ok { 60 } else { 10 });
+        if changed || ai.as_ref().is_none_or(|(_, ok, _, t)| t.elapsed() > every(*ok)) {
             let cfg = ai_config(&s.vault);
             ai = if cfg.enabled {
                 Ai::new(cfg).ok().map(|a| {
@@ -230,6 +236,11 @@ fn wait(s: &Shared, d: Duration) {
     *g = false;
 }
 
+/// Files still waiting to be read: the same number the Sources card shows (`inbox::counts`).
+fn queued_count(v: &Vault) -> i64 {
+    crate::inbox::counts(v).map(|c| c.queued).unwrap_or(0)
+}
+
 fn letters(t: &str) -> usize {
     t.chars().filter(|c| c.is_alphanumeric()).count()
 }
@@ -244,7 +255,7 @@ fn process_one(s: &Shared, ai: Option<(&Ai, bool)>) -> Result<bool> {
         })
         .optional()?;
     let Some((id, path, ext, explicit)) = row else { return Ok(false) };
-    let queued: i64 = v.conn()?.query_row("SELECT count(*) FROM candidates WHERE state = 'queued'", [], |r| r.get(0))?;
+    let queued = queued_count(v);
     let name = std::path::Path::new(&path).file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
     set(s, |p| {
         p.phase = "reading".into();
@@ -256,7 +267,13 @@ fn process_one(s: &Shared, ai: Option<(&Ai, bool)>) -> Result<bool> {
     if let Err(e) = outcome {
         v.conn()?.execute("UPDATE candidates SET state = 'error', reason = ?2 WHERE id = ?1", params![id, e.to_string()])?;
     }
-    set(s, |p| p.done += 1);
+    // The file just read has left the queue: count again, so the sidebar and the Sources card
+    // (both "files still queued") agree while the worker waits or is paused.
+    let queued = queued_count(v);
+    set(s, |p| {
+        p.done += 1;
+        p.queued = queued;
+    });
     (s.notify)(Event::Changed { what: "inbox" });
     Ok(true)
 }
@@ -268,6 +285,12 @@ fn read_candidate(s: &Shared, id: &str, path: &str, name: &str, ext: &str, expli
     let existing: Option<String> = v.conn()?.query_row("SELECT id FROM documents WHERE hash = ?1", [&hash], |r| r.get(0)).optional()?;
     if let Some(doc) = existing {
         v.conn()?.execute("UPDATE candidates SET state = 'duplicate', hash = ?2, doc_id = ?3, reason = 'already in the vault' WHERE id = ?1", params![id, hash, doc])?;
+        return Ok(());
+    }
+    // The user deleted this file's document: a sweep does not offer it again. A file added by
+    // hand (explicit) goes on as usual.
+    if !explicit && crate::docs::was_deleted(&*v.conn()?, &hash)? {
+        v.conn()?.execute("UPDATE candidates SET state = 'ignored', hash = ?2, reason = ?3 WHERE id = ?1", params![id, hash, crate::docs::DELETED_REASON])?;
         return Ok(());
     }
     let twin: Option<String> = v.conn()?.query_row("SELECT path FROM candidates WHERE hash = ?1 AND id <> ?2 AND state = 'pending'", params![hash, id], |r| r.get(0)).optional()?;
@@ -388,4 +411,77 @@ pub fn embed_doc(v: &Vault, ai: &Ai, id: &str) -> Result<()> {
     );
     let vec = ai.embed(&text, false)?;
     crate::docs::set_embedding(v, id, &vec)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn shared(v: &Arc<Vault>) -> Shared {
+        Shared {
+            vault: v.clone(),
+            stop: AtomicBool::new(false),
+            paused: AtomicBool::new(false),
+            sweep: AtomicBool::new(false),
+            ai_changed: AtomicBool::new(false),
+            wake: Mutex::new(false),
+            cv: Condvar::new(),
+            progress: Mutex::new(Progress::default()),
+            notify: Arc::new(|_| {}),
+        }
+    }
+
+    fn state_of(v: &Vault, path: &std::path::Path) -> (String, Option<String>) {
+        v.conn().unwrap().query_row("SELECT state, reason FROM candidates WHERE path = ?1", [path.display().to_string()], |r| Ok((r.get(0).unwrap(), r.get(1).unwrap()))).unwrap()
+    }
+
+    #[test]
+    fn a_deleted_file_is_not_offered_again_but_can_be_added_by_hand() {
+        use crate::change::{apply, Actor, Change};
+        let (_d, v) = crate::vault::test_vault();
+        let v = Arc::new(v);
+        let s = shared(&v);
+        let src = tempfile::tempdir().unwrap();
+        let body = "Electricity bill. Account number 5501234567. Amount due 129.46. Billing period, service address, due date. ".repeat(12);
+        let first = src.path().join("bill.txt");
+        std::fs::write(&first, &body).unwrap();
+        crate::scan::add_source(&v, &src.path().display().to_string()).unwrap();
+        crate::scan::sweep(&v, &|| false, |_| {}).unwrap();
+        while process_one(&s, None).unwrap() {}
+        let cand: String = v.conn().unwrap().query_row("SELECT id FROM candidates WHERE path = ?1", [first.display().to_string()], |r| r.get(0)).unwrap();
+        let doc = apply(&v, &Actor::User, Change::ImportCandidate { id: cand }).unwrap()["doc_id"].as_str().unwrap().to_string();
+        apply(&v, &Actor::User, Change::DeleteDoc { id: doc }).unwrap();
+        // Not back in "To review", and a copy of the same file found by a sweep is skipped too.
+        assert_eq!(state_of(&v, &first), ("ignored".into(), Some(crate::docs::DELETED_REASON.into())));
+        let copy = src.path().join("bill (copy).txt");
+        std::fs::write(&copy, &body).unwrap();
+        crate::scan::sweep(&v, &|| false, |_| {}).unwrap();
+        while process_one(&s, None).unwrap() {}
+        assert_eq!(state_of(&v, &first).0, "ignored");
+        assert_eq!(state_of(&v, &copy), ("ignored".into(), Some(crate::docs::DELETED_REASON.into())));
+        assert_eq!(crate::inbox::counts(&v).unwrap().pending, 0);
+        // Added by hand (drop / Add files): it goes in, and is no longer remembered as deleted.
+        crate::inbox::add_files(&v, &[copy.display().to_string()]).unwrap();
+        while process_one(&s, None).unwrap() {}
+        assert_eq!(state_of(&v, &copy).0, "imported");
+        let hash = blake3::hash(body.as_bytes()).to_hex().to_string();
+        assert!(!crate::docs::was_deleted(&v.conn().unwrap(), &hash).unwrap());
+    }
+
+    #[test]
+    fn the_worker_count_matches_the_inbox_count_after_each_file() {
+        let (_d, v) = crate::vault::test_vault();
+        let v = Arc::new(v);
+        let src = tempfile::tempdir().unwrap();
+        for name in ["a.txt", "b.txt", "c.txt"] {
+            let p = src.path().join(name);
+            std::fs::write(&p, format!("Utility bill for {name}, account 1234, amount due, billing period, service address. ").repeat(5)).unwrap();
+            crate::scan::queue_path(&v, &p.display().to_string(), "txt", 10, 0, false).unwrap();
+        }
+        let s = shared(&v);
+        assert!(process_one(&s, None).unwrap());
+        let shown = s.progress.lock().unwrap().queued;
+        assert_eq!(shown, crate::inbox::counts(&v).unwrap().queued);
+        assert_eq!(shown, 2);
+    }
 }

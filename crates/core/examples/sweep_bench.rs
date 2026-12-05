@@ -4,6 +4,9 @@
 //!   cargo run --release -p dossier-core --example sweep_bench -- tmp/fixtures
 //!
 //! Prints one row per file and the share of documents with the right type, country and expiry.
+//! `doc_type` in truth.json is one type or a list of accepted types. Files with
+//! `"group": "grounding"` (no printed expiry or country: the AI must not invent one) are scored
+//! on their own line, so the main score stays comparable with earlier runs.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -38,6 +41,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     let total = start.elapsed();
+    let last_error = jobs.progress().last_error;
     jobs.stop();
 
     let mut rows = Vec::new();
@@ -45,6 +49,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         rows.extend(inbox::list(&vault, state, 1000)?);
     }
     let (mut docs, mut ty, mut co, mut ex, mut junk_ok, mut junk, mut all3) = (0, 0, 0, 0, 0, 0, 0);
+    let (mut g_docs, mut g_ok) = (0, 0);
     let mut dup_found = false;
     println!("{:<48} {:<10} {:<24} {:<4} {:<11} verdict", "file", "state", "type", "cty", "expiry");
     for c in &rows {
@@ -62,6 +67,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             } else {
                 "MISS: junk kept".into()
             }
+        } else if t["group"] == "grounding" {
+            g_docs += 1;
+            let types: Vec<&str> = t["doc_type"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+            // Scored: kept as a document, and no invented expiry or country. The type is shown, not scored.
+            let kept = c.state == "pending";
+            let type_note = if types.is_empty() || types.contains(&g.doc_type.as_str()) { "" } else { " (type not in the expected list)" };
+            let country_ok = g.country.as_deref() == t["country"].as_str();
+            let expiry_ok = g.expiry_date.as_deref() == t["expiry"].as_str();
+            let miss: Vec<&str> = [(!kept).then_some("kept"), (!country_ok).then_some("country"), (!expiry_ok).then_some("expiry")].into_iter().flatten().collect();
+            g_ok += miss.is_empty() as i32;
+            if miss.is_empty() { format!("ok (nothing invented){type_note}") } else { format!("MISS: {}{type_note}", miss.join(", ")) }
         } else {
             docs += 1;
             let type_ok = c.state == "pending" && g.doc_type == t["doc_type"].as_str().unwrap_or_default();
@@ -85,6 +101,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!();
     println!("documents: {docs}  type {:.0}%  country {:.0}%  expiry {:.0}%  all three {:.0}%", pct(ty, docs), pct(co, docs), pct(ex, docs), pct(all3, docs));
     println!("junk skipped {junk_ok}/{junk}  duplicate found: {dup_found}");
+    if let Some(e) = last_error {
+        println!("last worker error: {e}");
+    }
+    if g_docs > 0 {
+        println!("grounding (no invented expiry or country): {g_ok}/{g_docs}");
+    }
     println!("total {:.1} s for {} files ({:.1} s per file, model load included)", total.as_secs_f64(), rows.len(), total.as_secs_f64() / rows.len().max(1) as f64);
     drop(vault);
     let _ = std::fs::remove_dir_all(&dir);

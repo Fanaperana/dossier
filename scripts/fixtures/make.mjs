@@ -105,6 +105,21 @@ const docs = [
       <div>Mother: ANNA SAMPLE &nbsp;&nbsp; Father: ROBERT SAMPLE</div><div>State file number: 136-90-004512</div><div>Date filed: February 9, 1990</div>
       <div style="margin-top:60px">This is a true certification of the facts on file with the Oregon Center for Health Statistics.</div></body>`,
   },
+  // Grounding cases (found in a test pass): the AI invented an expiry from "renews every March",
+  // and a country and expiry for a certificate whose only Thai is its file name. Neither file
+  // prints an expiry or a country, so both must come out empty. Their type is not scored.
+  {
+    file: 'Pictures/Phone/IMG_20251104_092210.jpg',
+    truth: { doc_type: ['other', 'certificate', 'receipt'], country: null, expiry: null, group: 'grounding' },
+    html: photo(`<div style="width:100%;height:100%;background:linear-gradient(135deg,#1f2937,#374151);color:#f9fafb;padding:40px 48px;font-size:24px;line-height:1.6">
+      <div style="display:flex;justify-content:space-between;align-items:center"><b style="font-size:40px;letter-spacing:2px;color:#facc15">FITLIFE GYM</b><span style="font-size:20px">MEMBERSHIP CARD</span></div>
+      <div style="margin-top:40px">Member: <b>Alex Testman</b></div>
+      <div>Member no. <b>GM-20417</b></div>
+      <div>Joined: 14 Feb 2025</div>
+      <div>Plan: Annual, all clubs</div>
+      <div style="margin-top:30px;font-size:20px;color:#d1d5db">Membership renews every March. Show this card at the front desk.</div>
+    </div>`, { w: 1000, h: 620, turn: -1.6, bg: '#5b5048' }),
+  },
   {
     file: 'Downloads/IMG_2041.jpg',
     truth: { doc_type: null },
@@ -139,6 +154,14 @@ const pdfs = [
       <h3>Your Account Summary</h3><table style="width:60%"><tr><td>Amount Due on Previous Statement</td><td>$142.10</td></tr><tr><td>Payment(s) Received Since Last Statement</td><td>-$142.10</td></tr>
       <tr><td>Current PG&amp;E Electric Delivery Charges</td><td>$98.44</td></tr><tr><td>Current Gas Charges</td><td>$31.02</td></tr><tr><td><b>Total Amount Due</b></td><td><b>$129.46</b></td></tr></table>
       <p>Billing period: 09/20/2026 - 10/19/2026 (30 billing days). Service address: 1234 MAIN ST, SACRAMENTO CA 95814.</p></body>`,
+  },
+  {
+    file: 'Documents/ใบรับรองถิ่นที่อยู่ residence.pdf',
+    truth: { doc_type: ['certificate', 'household_registration', 'residence_permit', 'letter', 'other'], country: null, expiry: null, group: 'grounding' },
+    html: `${base}<body style="padding:60px;font-size:15px;line-height:1.7"><div style="font-size:24px;font-weight:700">CERTIFICATE OF RESIDENCE - Sample Town Office</div>
+      <p>This certifies that Mali Testdee lives at 12 Sample Road. Issued 3 March 2026.</p>
+      ${Array.from({ length: 12 }, (_, i) => `<div>Line ${i + 1}: reference RC-2026-${1000 + i}. Valid for official use.</div>`).join('')}
+      <p style="margin-top:40px">Registrar, Sample Town Office</p></body>`,
   },
   {
     file: 'Documents/Thailand/kbank_statement.pdf',

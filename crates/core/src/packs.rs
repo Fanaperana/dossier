@@ -22,12 +22,17 @@ pub struct PackItem {
     pub proves: Option<String>,
     #[serde(default)]
     pub tags_any: Vec<String>,
+    /// Words of which one must be in the document's title, tags, summary or text, e.g.
+    /// "travel" for travel insurance (a home insurance policy is also `insurance`).
+    #[serde(default)]
+    pub words_any: Vec<String>,
     #[serde(default)]
     pub country: Option<String>,
     /// Must not be expired, and must stay valid this many more days (e.g. 180 for passports).
     #[serde(default)]
     pub min_valid_days: Option<i64>,
-    /// Issued (or added) within this many days, e.g. 90 for a bank statement.
+    /// Issued within this many days, e.g. 90 for a bank statement. A document without an
+    /// issue date does not count (state `needs_date`): the day it was added says nothing.
     #[serde(default)]
     pub max_age_days: Option<i64>,
     #[serde(default)]
@@ -52,7 +57,7 @@ pub struct Pack {
 #[derive(Clone, Debug, Serialize)]
 pub struct ItemCheck {
     pub item: PackItem,
-    /// `ok`, `missing`, `expired`, `too_old`, `expires_soon`.
+    /// `ok`, `missing`, `expired`, `too_old`, `expires_soon`, `needs_date`.
     pub state: String,
     pub problem: Option<String>,
     pub chosen: Option<DocSummary>,
@@ -77,12 +82,34 @@ fn item(id: &str, label: &str, types: &[&str], proves: Option<&str>, min_valid: 
         types: types.iter().map(|s| s.to_string()).collect(),
         proves: proves.map(String::from),
         tags_any: vec![],
+        words_any: vec![],
         country: None,
         min_valid_days: min_valid,
         max_age_days: max_age,
         optional,
         note: note.into(),
     }
+}
+
+/// Words that make an insurance document travel or health cover (English and Thai).
+/// ("medical" alone is not enough: home policies list "medical payments to others".)
+const TRAVEL_HEALTH: &[&str] = &["travel", "trip", "health", "schengen", "medical insurance", "การเดินทาง", "สุขภาพ"];
+
+fn travel_insurance() -> PackItem {
+    PackItem { words_any: TRAVEL_HEALTH.iter().map(|w| w.to_string()).collect(), ..item("insurance", "Travel or health insurance", &["insurance"], None, Some(0), None, true, "") }
+}
+
+/// Packs saved before an item learned a rule get it on read (the visa pack's insurance item
+/// accepted any insurance, so a home policy was picked).
+fn upgrade(mut p: Pack) -> Pack {
+    if p.builtin && p.id == "visa" {
+        for it in &mut p.items {
+            if it.id == "insurance" && it.words_any.is_empty() && it.types == ["insurance"] {
+                it.words_any = travel_insurance().words_any;
+            }
+        }
+    }
+    p
 }
 
 /// Starting templates. They are ordinary packs: the user can change or delete them.
@@ -96,7 +123,7 @@ pub fn builtin() -> Vec<Pack> {
             item("address", "Proof of address (last 3 months)", &[], Some("address"), None, Some(90), false, ""),
             item("bank", "Bank statement (last 3 months)", &["bank_statement", "bank_book"], None, None, Some(90), false, ""),
             item("income", "Proof of employment or income", &["employment_letter", "payslip", "tax_return"], None, None, Some(120), false, ""),
-            item("insurance", "Travel or health insurance", &["insurance"], None, Some(0), None, true, ""),
+            travel_insurance(),
         ]),
         p("rental", "Rental application", "What landlords and agents usually ask for.", vec![
             item("id", "Photo ID", photo_id, None, Some(0), None, false, ""),
@@ -152,6 +179,7 @@ pub fn save(vault: &Vault, mut pack: Pack) -> Result<String> {
         }
         it.types = it.types.iter().map(|t| crate::doctypes::normalize(t).to_string()).collect();
         it.tags_any = it.tags_any.iter().map(|t| crate::docs::normalize_tag(t)).filter(|t| !t.is_empty()).collect();
+        it.words_any = it.words_any.iter().map(|w| w.trim().to_lowercase()).filter(|w| !w.is_empty()).collect();
         it.country = crate::docs::clean_country(it.country.as_deref());
     }
     vault.conn()?.execute(
@@ -169,7 +197,7 @@ pub fn list(vault: &Vault) -> Result<Vec<Pack>> {
         let items: String = r.get(3)?;
         Ok(Pack { id: r.get(0)?, name: r.get(1)?, description: r.get(2)?, items: serde_json::from_str(&items).unwrap_or_default(), builtin: r.get(4)?, updated_at: r.get(5)? })
     })?;
-    Ok(rows.collect::<std::result::Result<_, _>>()?)
+    Ok(rows.map(|r| r.map(upgrade)).collect::<std::result::Result<_, _>>()?)
 }
 
 fn picks(vault: &Vault, id: &str) -> Result<BTreeMap<String, String>> {
@@ -191,6 +219,37 @@ pub fn pick(vault: &Vault, pack_id: &str, item: &str, doc_id: Option<&str>) -> R
     }
     vault.conn()?.execute("UPDATE packs SET picks_json = ?2 WHERE id = ?1", params![pack_id, serde_json::to_string(&p)?])?;
     Ok(())
+}
+
+/// Is `w` in `hay` as a whole word? Latin words need a boundary ("trip" is not in "strip");
+/// Thai is written without spaces, so it only needs to be there.
+fn has_word(hay: &str, w: &str) -> bool {
+    if !w.is_ascii() {
+        return hay.contains(w);
+    }
+    hay.match_indices(w).any(|(i, _)| {
+        let before = hay[..i].chars().next_back().is_none_or(|c| !c.is_alphanumeric());
+        let after = hay[i + w.len()..].chars().next().is_none_or(|c| !c.is_alphanumeric());
+        before && after
+    })
+}
+
+/// Documents (by id) whose title, tags, summary, fields or text hold one of the words.
+fn with_words(vault: &Vault, words: &[String]) -> Result<std::collections::HashSet<String>> {
+    let conn = vault.conn()?;
+    let mut st = conn.prepare_cached(
+        "SELECT d.id, d.title || ' ' || d.summary || ' ' || d.fields_json || ' ' || d.text || ' ' || COALESCE((SELECT group_concat(tag, ' ') FROM doc_tags WHERE doc_id = d.id), '') FROM documents d",
+    )?;
+    let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+    let mut out = std::collections::HashSet::new();
+    for row in rows {
+        let (id, hay) = row?;
+        let hay = hay.to_lowercase();
+        if words.iter().any(|w| has_word(&hay, w)) {
+            out.insert(id);
+        }
+    }
+    Ok(out)
 }
 
 fn matches(it: &PackItem, d: &DocSummary) -> bool {
@@ -215,9 +274,10 @@ fn problem(it: &PackItem, d: &DocSummary, today: time::Date) -> Option<(&'static
             return Some(("expires_soon", format!("valid only {left} more days; {min} needed")));
         }
     }
-    if let Some(max) = it.max_age_days
-        && let Some(i) = d.issue_date.as_deref().or(Some(&d.added_at[..10.min(d.added_at.len())])).and_then(crate::parse_date)
-    {
+    if let Some(max) = it.max_age_days {
+        let Some(i) = d.issue_date.as_deref().and_then(crate::parse_date) else {
+            return Some(("needs_date", format!("needs a date: add the issue date to show it is from the last {max} days")));
+        };
         let age = (today - i).whole_days();
         if age > max {
             return Some(("too_old", format!("{age} days old; {max} days or newer needed")));
@@ -227,7 +287,7 @@ fn problem(it: &PackItem, d: &DocSummary, today: time::Date) -> Option<(&'static
 }
 
 fn freshness(d: &DocSummary) -> String {
-    d.issue_date.clone().unwrap_or_else(|| d.added_at.chars().take(10).collect())
+    d.issue_date.clone().unwrap_or_default()
 }
 
 pub fn check(vault: &Vault, pack_id: &str, scope: Option<&crate::tokens::Scope>) -> Result<PackCheck> {
@@ -240,7 +300,8 @@ pub fn check(vault: &Vault, pack_id: &str, scope: Option<&crate::tokens::Scope>)
     let today = crate::today();
     let mut items = Vec::new();
     for it in &pack.items {
-        let mut options: Vec<DocSummary> = all.iter().filter(|d| matches(it, d)).cloned().collect();
+        let worded = if it.words_any.is_empty() { None } else { Some(with_words(vault, &it.words_any)?) };
+        let mut options: Vec<DocSummary> = all.iter().filter(|d| matches(it, d) && worded.as_ref().is_none_or(|w| w.contains(&d.id))).cloned().collect();
         // Good ones first. Then, for items that must stay valid, the one valid the longest
         // (a passport to 2031 beats a licence that ends next month); else the freshest.
         let validity = |d: &DocSummary| d.expiry_date.clone().unwrap_or_else(|| "0000".into());
@@ -291,5 +352,47 @@ mod tests {
         assert!(check(&v, "kyc", None).unwrap().ready);
         set(&pass, DocPatch { expiry_date: Some((today + time::Duration::days(30)).to_string()), ..Default::default() });
         assert_eq!(check(&v, "visa", None).unwrap().items[0].state, "expires_soon");
+    }
+
+    #[test]
+    fn an_undated_document_needs_a_date_for_issued_within() {
+        let (_d, v) = crate::vault::test_vault();
+        // Just added, no issue date (an AI-misread "property deed"): it must not pass "last 3 months".
+        let deed = crate::docs::insert_for_test(&v, "Deed of the house", "property_deed");
+        let c = check(&v, "kyc", None).unwrap();
+        let address = c.items.iter().find(|i| i.item.id == "address").unwrap();
+        assert_eq!(address.chosen.as_ref().map(|d| d.id.as_str()), Some(deed.as_str()));
+        assert_eq!(address.state, "needs_date");
+        assert!(address.problem.as_deref().unwrap().starts_with("needs a date"));
+        // A dated bill wins over the undated deed.
+        let bill = crate::docs::insert_for_test(&v, "Water bill", "utility_bill");
+        let today = crate::today();
+        apply(&v, &Actor::User, Change::UpdateDoc { id: bill.clone(), patch: DocPatch { issue_date: Some((today - time::Duration::days(5)).to_string()), ..Default::default() } }).unwrap();
+        let c = check(&v, "kyc", None).unwrap();
+        let address = c.items.iter().find(|i| i.item.id == "address").unwrap();
+        assert_eq!((address.chosen.as_ref().unwrap().id.as_str(), address.state.as_str()), (bill.as_str(), "ok"));
+    }
+
+    #[test]
+    fn visa_insurance_needs_travel_or_health_cover() {
+        let (_d, v) = crate::vault::test_vault();
+        let today = crate::today();
+        let later = Some((today + time::Duration::days(300)).to_string());
+        let home = crate::docs::insert_for_test(&v, "Homeowners insurance policy. Dwelling, personal property, liability, medical payments to others.", "insurance");
+        apply(&v, &Actor::User, Change::UpdateDoc { id: home.clone(), patch: DocPatch { expiry_date: later.clone(), ..Default::default() } }).unwrap();
+        let ins = |c: &PackCheck| c.items.iter().find(|i| i.item.id == "insurance").unwrap().clone();
+        let i = ins(&check(&v, "visa", None).unwrap());
+        assert_eq!(i.state, "missing", "a home policy is not travel insurance");
+        assert!(i.options.is_empty());
+        let travel = crate::docs::insert_for_test(&v, "Schengen travel insurance certificate, emergency medical cover 30,000 EUR", "insurance");
+        apply(&v, &Actor::User, Change::UpdateDoc { id: travel.clone(), patch: DocPatch { expiry_date: later, ..Default::default() } }).unwrap();
+        let i = ins(&check(&v, "visa", None).unwrap());
+        assert_eq!((i.chosen.unwrap().id, i.state.as_str()), (travel.clone(), "ok"));
+        // A visa pack saved before this rule (no words) is upgraded on read.
+        let mut old = list(&v).unwrap().into_iter().find(|p| p.id == "visa").unwrap();
+        old.items.iter_mut().for_each(|it| it.words_any.clear());
+        v.conn().unwrap().execute("UPDATE packs SET items_json = ?1 WHERE id = 'visa'", [serde_json::to_string(&old.items).unwrap()]).unwrap();
+        assert_eq!(ins(&check(&v, "visa", None).unwrap()).options.len(), 1);
+        assert!(has_word("a trip abroad", "trip") && !has_word("a strip mall", "trip"));
     }
 }

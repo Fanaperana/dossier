@@ -9,6 +9,10 @@ fn main() {
     let t = std::time::Instant::now();
     let ex = dossier_core::extract::extract(&bytes, &ext).expect("extract");
     println!("read by {} in {} ms, {} chars, {} page images", ex.method, t.elapsed().as_millis(), ex.text.len(), ex.page_images.len());
+    // `--text` prints what OCR read (use on test files only: it is the document text).
+    if std::env::args().any(|a| a == "--text") {
+        println!("--- text ---\n{}\n---", ex.text);
+    }
     let ai = Ai::new(AiConfig::default()).expect("ai");
     let vision = Ai::needs_vision(&ex.text, ex.method == "ocr");
     let t = std::time::Instant::now();

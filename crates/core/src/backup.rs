@@ -103,16 +103,38 @@ pub fn export(vault: &Vault, out: &Path) -> Result<BackupReport> {
     Ok(BackupReport { path: out.display().to_string(), files: files.len(), bytes, millis: start.elapsed().as_millis() })
 }
 
+/// Does the file start like a backup this app wrote? Every backup begins with a zip entry
+/// named `vault.json` (see `export`), so a cut-off copy still has that first header.
+fn starts_like_backup(path: &Path) -> bool {
+    let mut head = [0u8; 30 + 10];
+    let Ok(mut f) = std::fs::File::open(path) else { return false };
+    if f.read_exact(&mut head).is_err() {
+        return false;
+    }
+    let name_len = u16::from_le_bytes([head[26], head[27]]) as usize;
+    head.starts_with(b"PK\x03\x04") && name_len == crate::keyfile::FILE_NAME.len() && &head[30..] == crate::keyfile::FILE_NAME.as_bytes()
+}
+
+/// The error for a file that cannot be read as a backup: "damaged" when it starts like one
+/// (a copy that did not finish, a cut download), else "not a backup".
+fn unreadable(path: &Path) -> Error {
+    if starts_like_backup(path) {
+        Error::Corrupt("this Dossier backup file is incomplete or damaged (it may not have finished copying). Use another copy of the backup.".into())
+    } else {
+        Error::Invalid("this is not a Dossier backup file".into())
+    }
+}
+
 fn open(path: &Path) -> Result<zip::ZipArchive<std::fs::File>> {
     let f = std::fs::File::open(path).map_err(|_| Error::NotFound(format!("{}", path.display())))?;
-    zip::ZipArchive::new(f).map_err(|_| Error::Invalid("this is not a Dossier backup file".into()))
+    zip::ZipArchive::new(f).map_err(|_| unreadable(path))
 }
 
 /// What a backup holds, without the passphrase (names and counts only, no document data).
 pub fn inspect(path: &Path) -> Result<Manifest> {
     let mut z = open(path)?;
     let mut s = String::new();
-    z.by_name(MANIFEST).map_err(|_| Error::Invalid("this is not a Dossier backup file".into()))?.read_to_string(&mut s)?;
+    z.by_name(MANIFEST).map_err(|_| unreadable(path))?.read_to_string(&mut s).map_err(|_| unreadable(path))?;
     let m: Manifest = serde_json::from_str(&s).map_err(|e| Error::Corrupt(format!("backup manifest: {e}")))?;
     if m.format != 1 {
         return Err(Error::Invalid(format!("backup format {} is newer than this app", m.format)));
@@ -246,6 +268,38 @@ mod tests {
         std::fs::write(&junk, b"not a zip").unwrap();
         assert!(restore(&junk, &chosen).is_err());
         assert!(chosen.is_dir() && !staging_dir(&chosen).exists());
+    }
+
+    #[test]
+    fn a_cut_off_backup_is_reported_as_damaged_not_foreign() {
+        let (_d, v) = crate::vault::test_vault();
+        crate::docs::insert_for_test(&v, "Some document", "other");
+        let out = tempfile::tempdir().unwrap();
+        let file = out.path().join("b.dossier");
+        export(&v, &file).unwrap();
+        let bytes = std::fs::read(&file).unwrap();
+        for keep in [bytes.len() / 2, bytes.len() - 30, 200] {
+            let cut = out.path().join(format!("cut-{keep}.dossier"));
+            std::fs::write(&cut, &bytes[..keep]).unwrap();
+            let e = inspect(&cut).unwrap_err();
+            assert!(matches!(e, Error::Corrupt(_)) && e.to_string().contains("incomplete or damaged"), "{keep}: {e}");
+            let dest = out.path().join(format!("r-{keep}"));
+            assert!(matches!(restore(&cut, &dest), Err(Error::Corrupt(_))));
+            assert!(!dest.exists());
+        }
+        // Other zips and other files are still "not a Dossier backup file".
+        let other = out.path().join("export.zip");
+        let mut z = zip::ZipWriter::new(std::fs::File::create(&other).unwrap());
+        z.start_file("readme.txt", zip::write::SimpleFileOptions::default()).unwrap();
+        z.write_all(b"hello").unwrap();
+        z.finish().unwrap();
+        for f in [other, out.path().join("junk.dossier")] {
+            if !f.exists() {
+                std::fs::write(&f, b"not a zip at all, just text").unwrap();
+            }
+            let e = inspect(&f).unwrap_err();
+            assert!(e.to_string().contains("not a Dossier backup file"), "{e}");
+        }
     }
 
     #[test]
