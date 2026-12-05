@@ -141,7 +141,8 @@ export function AppProvider({ info, meta, onLock, children }: { info: VaultInfo;
     return () => offs.forEach((p) => void p.then((off) => off()));
   }, []);
 
-  // Tell the core a person is here, so auto-lock waits (at most once a minute).
+  // Tell the core a person is here, so auto-lock waits (at most once a minute). Only real
+  // input counts: other commands (reloads after worker events) do not keep the vault open.
   useEffect(() => {
     let last = 0;
     const onInput = () => {
@@ -150,11 +151,11 @@ export function AppProvider({ info, meta, onLock, children }: { info: VaultInfo;
         void api.touch();
       }
     };
-    window.addEventListener('pointerdown', onInput);
-    window.addEventListener('keydown', onInput);
+    // Scrolling counts too: a person reading a long document may not click or type.
+    const events = ['pointerdown', 'keydown', 'wheel'] as const;
+    for (const ev of events) window.addEventListener(ev, onInput, { passive: true });
     return () => {
-      window.removeEventListener('pointerdown', onInput);
-      window.removeEventListener('keydown', onInput);
+      for (const ev of events) window.removeEventListener(ev, onInput);
     };
   }, []);
 
