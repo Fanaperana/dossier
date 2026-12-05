@@ -32,6 +32,10 @@ pub struct AppState {
     mcp_error: Mutex<Option<String>>,
     workspaces: Mutex<Workspaces>,
     last_activity: Mutex<Instant>,
+    /// Serializes unlock, lock and the auto-lock decision. Without it, Lock racing an unlock
+    /// could show Unlocked with no vault, and auto-lock could lock a vault just unlocked
+    /// (both found by the model checker: `formal/models/src/session.rs`).
+    transition: Mutex<()>,
 }
 
 type Res<T> = Result<T, String>;
@@ -53,6 +57,12 @@ impl AppState {
     }
 
     fn lock(&self) {
+        let _t = self.transition.lock();
+        self.lock_inner();
+    }
+
+    /// Lock without taking `transition` (the caller holds it).
+    fn lock_inner(&self) {
         if let Ok(mut m) = self.mcp.write() {
             *m = None;
         }
@@ -71,7 +81,12 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> dossier_core::Result<T>
 }
 
 fn open_session(app: &AppHandle, st: &AppState, vault: Vault) -> Res<VaultInfo> {
-    st.lock();
+    let _t = st.transition.lock().map_err(e)?;
+    st.lock_inner();
+    // Fresh activity before the session becomes visible, so auto-lock never sees an old idle time.
+    if let Ok(mut t) = st.last_activity.lock() {
+        *t = Instant::now();
+    }
     let vault = Arc::new(vault);
     let handle = app.clone();
     let jobs = Jobs::start(
@@ -88,9 +103,6 @@ fn open_session(app: &AppHandle, st: &AppState, vault: Vault) -> Res<VaultInfo> 
         *m = Some(vault.clone());
     }
     *st.session.write().map_err(e)? = Some(Session { vault, jobs });
-    if let Ok(mut t) = st.last_activity.lock() {
-        *t = Instant::now();
-    }
     Ok(info)
 }
 
@@ -506,10 +518,18 @@ fn start_auto_lock(app: AppHandle) {
             if minutes == 0 {
                 continue;
             }
-            let idle = st.last_activity.lock().map(|t| t.elapsed()).unwrap_or_default();
-            let unlocked = st.session.read().map(|s| s.is_some()).unwrap_or(false);
-            if unlocked && idle > Duration::from_secs(u64::from(minutes) * 60) {
-                st.lock();
+            // Decide and lock under `transition`, so an unlock cannot slip in between.
+            let locked_now = {
+                let Ok(_t) = st.transition.lock() else { continue };
+                let unlocked = st.session.read().map(|s| s.is_some()).unwrap_or(false);
+                let idle = st.last_activity.lock().map(|t| t.elapsed()).unwrap_or_default();
+                let lock = unlocked && idle > Duration::from_secs(u64::from(minutes) * 60);
+                if lock {
+                    st.lock_inner();
+                }
+                lock
+            };
+            if locked_now {
                 let _ = app.emit("locked", ());
             }
         }
@@ -541,6 +561,7 @@ pub fn run() {
                 mcp_error: Mutex::new(None),
                 workspaces: Mutex::new(Workspaces::load(&dir)),
                 last_activity: Mutex::new(Instant::now()),
+                transition: Mutex::new(()),
             });
             start_mcp(app.handle());
             start_auto_lock(app.handle().clone());

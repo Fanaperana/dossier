@@ -122,14 +122,22 @@ pub fn inspect(path: &Path) -> Result<Manifest> {
 
 /// Only the vault's own files may come out of a backup (no `..`, no other paths).
 fn allowed(name: &str) -> bool {
-    if name == crate::keyfile::FILE_NAME || name == crate::db::FILE_NAME {
-        return true;
-    }
-    let parts: Vec<&str> = name.split('/').collect();
-    parts.len() == 3 && parts[0] == "blobs" && parts[1].len() == 2 && parts.iter().skip(1).all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_hexdigit()))
+    dossier_pure::backup::entry_allowed(name)
 }
 
 /// Restore into an empty (or new) folder and check every file against the manifest.
+/// The vault stays locked: open it with its passphrase or recovery key afterwards.
+/// Where a restore writes before the final rename: a sibling of the target folder.
+pub fn staging_dir(dest: &Path) -> PathBuf {
+    let name = dest.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "vault".into());
+    dest.with_file_name(format!("{name}.restoring"))
+}
+
+/// Restore into an empty (or new) folder and check every file against the manifest.
+///
+/// All or nothing, even if the power is cut: files are written to a staging folder next to
+/// the target and moved into place with one rename at the end. A stale staging folder from
+/// an earlier crash is removed first. (Model-checked: `formal/models/src/backup.rs`.)
 /// The vault stays locked: open it with its passphrase or recovery key afterwards.
 pub fn restore(path: &Path, dest: &Path) -> Result<Manifest> {
     let manifest = inspect(path)?;
@@ -139,7 +147,11 @@ pub fn restore(path: &Path, dest: &Path) -> Result<Manifest> {
     if dest.is_dir() && std::fs::read_dir(dest)?.next().is_some() {
         return Err(Error::Invalid(format!("{} is not empty; choose an empty folder", dest.display())));
     }
-    std::fs::create_dir_all(dest)?;
+    let stage = staging_dir(dest);
+    if stage.exists() {
+        std::fs::remove_dir_all(&stage)?;
+    }
+    std::fs::create_dir_all(&stage)?;
     let result = (|| -> Result<()> {
         let mut z = open(path)?;
         for (name, want) in &manifest.files {
@@ -151,17 +163,22 @@ pub fn restore(path: &Path, dest: &Path) -> Result<Manifest> {
             if &blake3::hash(&bytes).to_hex().to_string() != want {
                 return Err(Error::Corrupt(format!("{name} is damaged in the backup")));
             }
-            let target: PathBuf = name.split('/').fold(dest.to_path_buf(), |p, part| p.join(part));
+            let target: PathBuf = name.split('/').fold(stage.clone(), |p, part| p.join(part));
             if let Some(parent) = target.parent() {
                 std::fs::create_dir_all(parent)?;
             }
             std::fs::write(target, bytes)?;
         }
+        // An empty target folder the user chose is replaced by the staged one.
+        if dest.is_dir() {
+            std::fs::remove_dir(dest)?;
+        }
+        std::fs::rename(&stage, dest)?;
         Ok(())
     })();
     if let Err(e) = result {
-        // Leave nothing half-restored behind.
-        let _ = std::fs::remove_dir_all(dest);
+        // Only the staging folder is ours to remove; the target was never touched.
+        let _ = std::fs::remove_dir_all(&stage);
         return Err(e);
     }
     Ok(manifest)
@@ -205,7 +222,30 @@ mod tests {
         std::fs::write(&bad, bytes).unwrap();
         let dest2 = out.path().join("restored2");
         assert!(matches!(restore(&bad, &dest2), Err(Error::Corrupt(_))));
-        assert!(!dest2.exists());
+        assert!(!dest2.exists() && !staging_dir(&dest2).exists());
+    }
+
+    #[test]
+    fn staged_restore_survives_a_crash_and_keeps_a_chosen_folder_on_error() {
+        let (_d, v) = crate::vault::test_vault();
+        crate::docs::insert_for_test(&v, "Some document", "other");
+        let out = tempfile::tempdir().unwrap();
+        let file = out.path().join("b.dossier");
+        export(&v, &file).unwrap();
+        let dest = out.path().join("vault");
+        // A crash in an earlier attempt left a half staging folder: it does not block a retry.
+        std::fs::create_dir_all(staging_dir(&dest).join("blobs")).unwrap();
+        std::fs::write(staging_dir(&dest).join("index.db"), b"half").unwrap();
+        restore(&file, &dest).unwrap();
+        assert!(!staging_dir(&dest).exists());
+        assert!(Vault::unlock(&dest, "test passphrase").is_ok());
+        // An empty folder the user chose stays when the backup is not a backup.
+        let chosen = out.path().join("chosen");
+        std::fs::create_dir(&chosen).unwrap();
+        let junk = out.path().join("junk.dossier");
+        std::fs::write(&junk, b"not a zip").unwrap();
+        assert!(restore(&junk, &chosen).is_err());
+        assert!(chosen.is_dir() && !staging_dir(&chosen).exists());
     }
 
     #[test]

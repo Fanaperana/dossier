@@ -123,42 +123,12 @@ pub fn open_blob(key: &Key, name: &str, data: &[u8]) -> Result<Zeroizing<Vec<u8>
 
 /// Crockford base32 recovery key: 20 random bytes as 8 groups of 4 characters.
 pub fn new_recovery_key() -> String {
-    let bytes = random_bytes::<20>();
-    let s = base32_crockford(&bytes);
-    s.as_bytes().chunks(4).map(|c| std::str::from_utf8(c).unwrap_or_default()).collect::<Vec<_>>().join("-")
+    dossier_pure::recovery::group(&dossier_pure::recovery::base32(&random_bytes::<20>()))
 }
 
 /// Normalize a typed recovery key: drop separators and spaces, upper-case, map look-alikes.
 pub fn normalize_recovery_key(input: &str) -> String {
-    input
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric())
-        .map(|c| match c.to_ascii_uppercase() {
-            'O' => '0',
-            'I' | 'L' => '1',
-            c => c,
-        })
-        .collect()
-}
-
-const CROCKFORD: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-
-fn base32_crockford(bytes: &[u8]) -> String {
-    let mut out = String::new();
-    let mut buffer: u32 = 0;
-    let mut bits = 0;
-    for &b in bytes {
-        buffer = (buffer << 8) | u32::from(b);
-        bits += 8;
-        while bits >= 5 {
-            bits -= 5;
-            out.push(CROCKFORD[((buffer >> bits) & 31) as usize] as char);
-        }
-    }
-    if bits > 0 {
-        out.push(CROCKFORD[((buffer << (5 - bits)) & 31) as usize] as char);
-    }
-    out
+    dossier_pure::recovery::normalize(input)
 }
 
 mod hex_bytes {

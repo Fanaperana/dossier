@@ -129,3 +129,65 @@ async fn refuses_bad_tokens_hosts_and_locked_vaults() {
     let (s, _) = rpc(&f, Some(&f.token), HOST, "tools/list", json!({})).await;
     assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE);
 }
+
+mod no_leak {
+    use super::*;
+    use proptest::prelude::*;
+
+    const TAGS: [&str; 3] = ["tax", "travel", "home"];
+    const TYPES: [&str; 3] = ["passport", "tax_form", "utility_bill"];
+
+    proptest! {
+        #![proptest_config(ProptestConfig { cases: 16, ..ProptestConfig::default() })]
+
+        /// P14 (end to end): for random documents and a random scope, every tool a token can
+        /// call returns only documents in its scope, and an out-of-scope id answers "no document".
+        #[test]
+        fn p14_mcp_never_leaks(
+            docs in proptest::collection::vec((0usize..3, 0u8..8), 1..6),
+            scope_tags in 0u8..8,
+            scope_types in 0u8..8,
+            read_files in any::<bool>(),
+        ) {
+            let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+            let pick = |mask: u8, names: &[&str; 3]| -> Vec<String> { (0..3).filter(|i| mask & (1 << i) != 0).map(|i| names[i].to_string()).collect() };
+            let scope = Scope { tags_any: pick(scope_tags, &TAGS), types_any: pick(scope_types, &TYPES), read_files, write: false };
+            let dir = tempfile::tempdir().unwrap();
+            let (v, _) = Vault::create(dir.path(), "P", "test passphrase").unwrap();
+            let mut all: Vec<(String, bool)> = Vec::new();
+            for (i, (ty, tags)) in docs.iter().enumerate() {
+                let tag_list = pick(*tags, &TAGS);
+                let tag_refs: Vec<&str> = tag_list.iter().map(String::as_str).collect();
+                let id = add(&v, &format!("Document {i} unique{i}"), TYPES[*ty], &tag_refs);
+                let in_scope = dossier_pure::scope::allows(&scope.tags_any, &scope.types_any, &tag_list, TYPES[*ty]);
+                all.push((id, in_scope));
+            }
+            let out = apply(&v, &Actor::User, Change::CreateToken { name: "p".into(), scope, expires_at: None }).unwrap();
+            let f = Fixture { _dir: dir, shared: Arc::new(RwLock::new(Some(Arc::new(v)))), token: out["token"].as_str().unwrap().to_string(), passport: String::new(), w2: String::new() };
+            rt.block_on(async {
+                let t = Some(f.token.as_str());
+                for args in [json!({}), json!({ "query": "document" }), json!({ "query": "unique1" })] {
+                    let (_, r) = rpc(&f, t, HOST, "tools/call", json!({ "name": "search_documents", "arguments": args })).await;
+                    let text = tool_text(&r);
+                    for (id, ok) in &all {
+                        if !ok { assert!(!text.contains(id.as_str()), "search leaked {id}"); }
+                    }
+                }
+                let (_, r) = rpc(&f, t, HOST, "tools/call", json!({ "name": "list_expiring", "arguments": { "days": 100000 } })).await;
+                let text = tool_text(&r);
+                for (id, ok) in &all {
+                    if !ok { assert!(!text.contains(id.as_str()), "list_expiring leaked {id}"); }
+                }
+                for (id, ok) in &all {
+                    for tool in ["get_document", "read_document_text", "get_document_file"] {
+                        let (_, r) = rpc(&f, t, HOST, "tools/call", json!({ "name": tool, "arguments": { "id": id } })).await;
+                        if !ok {
+                            assert_eq!(r["result"]["isError"], true, "{tool} on an out-of-scope document must fail");
+                            assert!(!tool_text(&r).contains("Document"), "{tool} leaked content");
+                        }
+                    }
+                }
+            });
+        }
+    }
+}

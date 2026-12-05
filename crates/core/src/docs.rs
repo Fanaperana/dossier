@@ -289,7 +289,7 @@ pub fn update(vault: &Vault, id: &str, p: &DocPatch) -> Result<()> {
 
 /// Lower-case, no leading `#`, spaces become `-`. Empty tags are dropped.
 pub fn normalize_tag(t: &str) -> String {
-    t.trim().trim_start_matches('#').trim().to_lowercase().split_whitespace().collect::<Vec<_>>().join("-")
+    dossier_pure::tags::normalize(t)
 }
 
 fn write_tags(conn: &Connection, id: &str, tags: &[String]) -> Result<Vec<String>> {
