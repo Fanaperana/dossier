@@ -130,6 +130,34 @@ pub fn restore_version(vault: &Vault, id: &str, version: i64) -> Result<()> {
     Ok(())
 }
 
+/// Delete every earlier version of a document, and their files when nothing else uses them.
+/// The current file stays. Used after a redaction, so the unredacted original is really gone.
+/// Returns how many versions were removed.
+pub fn delete_versions(vault: &Vault, id: &str) -> Result<usize> {
+    let conn = vault.conn()?;
+    let exists: i64 = conn.query_row("SELECT count(*) FROM documents WHERE id = ?1", [id], |r| r.get(0))?;
+    if exists == 0 {
+        return Err(Error::NotFound(format!("document {id}")));
+    }
+    let old: Vec<(String, Option<String>)> = {
+        let mut st = conn.prepare("SELECT blob, thumb FROM doc_versions WHERE doc_id = ?1")?;
+        st.query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<std::result::Result<_, _>>()?
+    };
+    let n = conn.execute("DELETE FROM doc_versions WHERE doc_id = ?1", [id])?;
+    // As in `docs::delete`: "still used?" and the delete under one hold of the index lock.
+    for name in old.into_iter().flat_map(|(b, t)| [Some(b), t]).flatten() {
+        let used: i64 = conn.query_row(
+            "SELECT (SELECT count(*) FROM documents WHERE blob = ?1 OR thumb = ?1 OR view = ?1) + (SELECT count(*) FROM doc_versions WHERE blob = ?1 OR thumb = ?1) + (SELECT count(*) FROM candidates WHERE thumb = ?1)",
+            [&name],
+            |r| r.get(0),
+        )?;
+        if used == 0 {
+            vault.blobs.delete(&name)?;
+        }
+    }
+    Ok(n)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -150,5 +178,24 @@ mod tests {
         assert!(crate::docs::get(&v, &id).unwrap().text.starts_with("Electricity"));
         assert_eq!(versions(&v, &id).unwrap().len(), 1, "the edited file is now the version");
         assert!(import_bytes(&v, &Actor::User, "x.exe", vec![1], None).is_err());
+    }
+
+    #[test]
+    fn delete_versions_removes_the_old_files() {
+        let (_d, v) = crate::vault::test_vault();
+        let id = import_bytes(&v, &Actor::User, "id.txt", b"Card number 4111 unredacted".to_vec(), None).unwrap();
+        let first = crate::docs::blob_names(&v, &id).unwrap().0;
+        replace_file(&v, &Actor::User, &id, b"Card number [redacted]".to_vec(), "redacted").unwrap();
+        replace_file(&v, &Actor::User, &id, b"Card number [redacted] signed".to_vec(), "signed").unwrap();
+        assert_eq!(versions(&v, &id).unwrap().len(), 2);
+        assert!(v.blobs.get(&first).is_ok());
+        let out = apply(&v, &Actor::User, Change::DeleteVersions { doc_id: id.clone() }).unwrap();
+        assert_eq!(out["deleted"], 2);
+        assert!(versions(&v, &id).unwrap().is_empty());
+        assert!(v.blobs.get(&first).is_err(), "the unredacted file is gone from the vault");
+        assert_eq!(crate::docs::get(&v, &id).unwrap().text, "Card number [redacted] signed", "the current file stays");
+        let log = crate::change::audit_log(&v, 5).unwrap();
+        assert!(log.iter().any(|e| e.action == "doc.versions.delete"));
+        assert!(apply(&v, &Actor::User, Change::DeleteVersions { doc_id: "nope".into() }).is_err());
     }
 }

@@ -311,7 +311,8 @@ export type Change =
   | { op: 'set_setting'; key: string; value: string }
   | { op: 'save_page'; page: PageInput }
   | { op: 'delete_page'; id: string }
-  | { op: 'restore_version'; doc_id: string; version: number };
+  | { op: 'restore_version'; doc_id: string; version: number }
+  | { op: 'delete_versions'; doc_id: string };
 
 export interface PageSummary {
   id: string;
@@ -437,6 +438,8 @@ export const api = {
   setApp: (settings: AppSettings) => invoke<void>('settings_set_app', { settings }),
   aiStatus: () => invoke<AiStatus>('ai_status'),
   touch: () => invoke<void>('touch'),
+  /** Tell the core the UI has unsaved edits, so auto-lock warns first (`locking-soon`). */
+  setUnsaved: (unsaved: boolean) => invoke<void>('set_unsaved', { unsaved }),
 
   pages: (tag?: string) => invoke<PageSummary[]>('pages_list', { tag: tag ?? null }),
   page: (id: string) => invoke<Page>('page_get', { id }),

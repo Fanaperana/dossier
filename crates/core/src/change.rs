@@ -53,6 +53,8 @@ pub enum Change {
     SavePage { page: crate::pages::PageInput },
     DeletePage { id: String },
     RestoreVersion { doc_id: String, version: i64 },
+    /// Delete every earlier version of a document (after a redaction, the unredacted original).
+    DeleteVersions { doc_id: String },
     /// Read an Inbox file that failed again (for example after its PDF password was given).
     RetryCandidate { id: String },
     /// Read a vault document's file again (text, pages) and queue it for the AI.
@@ -83,6 +85,7 @@ impl Change {
             Change::SavePage { .. } => "page.save",
             Change::DeletePage { .. } => "page.delete",
             Change::RestoreVersion { .. } => "doc.version.restore",
+            Change::DeleteVersions { .. } => "doc.versions.delete",
             Change::RetryCandidate { .. } => "inbox.retry",
             Change::RereadDoc { .. } => "doc.reread",
         }
@@ -102,7 +105,7 @@ impl Change {
             Change::SetSetting { key, .. } => Some(key.clone()),
             Change::SavePage { page } => Some(if page.id.is_empty() { page.title.clone() } else { page.id.clone() }),
             Change::DeletePage { id } => Some(id.clone()),
-            Change::RestoreVersion { doc_id, .. } => Some(doc_id.clone()),
+            Change::RestoreVersion { doc_id, .. } | Change::DeleteVersions { doc_id } => Some(doc_id.clone()),
             Change::RetryCandidate { id } | Change::RereadDoc { id } => Some(id.clone()),
         }
     }
@@ -205,6 +208,7 @@ pub fn apply(vault: &Vault, actor: &Actor, change: Change) -> Result<Value> {
             crate::files::restore_version(vault, &doc_id, version)?;
             json!({})
         }
+        Change::DeleteVersions { doc_id } => json!({ "deleted": crate::files::delete_versions(vault, &doc_id)? }),
         Change::RetryCandidate { id } => {
             crate::locked_pdf::retry_candidate(vault, &id)?;
             json!({})
