@@ -78,6 +78,12 @@ pub fn insert(vault: &Vault, nd: NewDoc) -> Result<String> {
     let title_locked = g.source != "ai" && !g.title.trim().is_empty() && nd.source_path.is_none();
     let ai_state = if g.source == "ai" { "done" } else { "pending" };
     let conn = vault.conn()?;
+    // A delete of a document with the same bytes may have removed the blob since `put` above
+    // (it checks "still used?" and deletes under this lock). Under the lock, put it back if
+    // so: a no-op existence check when nothing raced.
+    for data in [Some(&nd.bytes), nd.thumb.as_ref(), nd.view.as_ref()].into_iter().flatten() {
+        vault.blobs.put(data)?;
+    }
     let tx = conn.unchecked_transaction()?;
     tx.execute(
         "INSERT INTO documents (id, title, doc_type, country, holder, doc_number, issuer, issue_date, expiry_date, summary, file_name, ext, mime, size, hash, blob, thumb, view, pages, text, source_path, ai_state, ai_confidence, fields_json, added_at, updated_at)
@@ -398,14 +404,17 @@ pub fn delete(vault: &Vault, id: &str) -> Result<()> {
         names.extend(old.into_iter().flat_map(|(b, t)| [Some(b), t]).flatten());
         names
     };
+    // "Still used?" and the delete happen under one hold of the index lock; writers that
+    // reference a blob (`insert`, `files::replace_file`, the worker's thumbnails) write the
+    // file again under the same lock, so a blob is never removed between their check and row.
+    let conn = vault.conn()?;
     for n in names {
-        let used: i64 = vault.conn()?.query_row(
-            "SELECT (SELECT count(*) FROM documents WHERE blob = ?1 OR thumb = ?1 OR view = ?1) + (SELECT count(*) FROM doc_versions WHERE blob = ?1 OR thumb = ?1)",
+        let used: i64 = conn.query_row(
+            "SELECT (SELECT count(*) FROM documents WHERE blob = ?1 OR thumb = ?1 OR view = ?1) + (SELECT count(*) FROM doc_versions WHERE blob = ?1 OR thumb = ?1) + (SELECT count(*) FROM candidates WHERE thumb = ?1)",
             [&n],
             |r| r.get(0),
         )?;
-        let cand: i64 = vault.conn()?.query_row("SELECT count(*) FROM candidates WHERE thumb = ?1", [&n], |r| r.get(0))?;
-        if used == 0 && cand == 0 {
+        if used == 0 {
             vault.blobs.delete(&n)?;
         }
     }
@@ -502,6 +511,54 @@ pub(crate) fn insert_for_test(vault: &Vault, text: &str, doc_type: &str) -> Stri
 mod tests {
     use super::*;
     use crate::change::{apply, Actor, Change};
+
+    /// Deleting a document while the same bytes are imported again: the import must never end
+    /// up pointing at a blob the delete removed.
+    #[test]
+    fn delete_racing_an_import_of_the_same_bytes_keeps_the_blob() {
+        let (_d, v) = crate::vault::test_vault();
+        let v = std::sync::Arc::new(v);
+        let nd = |text: &str, name: &str| NewDoc {
+            file_name: name.into(),
+            ext: "txt".into(),
+            mime: "text/plain".into(),
+            bytes: text.as_bytes().to_vec(),
+            thumb: None,
+            view: None,
+            pages: 1,
+            text: text.into(),
+            source_path: None,
+            guess: None,
+        };
+        let mut lost = 0;
+        for i in 0..150 {
+            let text = format!("Fake lease agreement number {i} for Jane Fakeperson");
+            let first = insert(&v, nd(&text, "a.txt")).unwrap();
+            let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+            let (v1, b1) = (v.clone(), barrier.clone());
+            let del = std::thread::spawn(move || {
+                b1.wait();
+                delete(&v1, &first).unwrap();
+            });
+            let (v2, b2, t2) = (v.clone(), barrier.clone(), text.clone());
+            let add = std::thread::spawn(move || {
+                b2.wait();
+                insert(&v2, nd(&t2, "b.txt"))
+            });
+            del.join().unwrap();
+            let id = add.join().unwrap().unwrap();
+            // The import may have found the first document just before it was deleted; then
+            // there is nothing to check. Otherwise its file must be readable.
+            let row: Option<String> = v.conn().unwrap().query_row("SELECT blob FROM documents WHERE id = ?1", [&id], |r| r.get(0)).optional().unwrap();
+            if let Some(blob) = row
+                && v.blobs.get(&blob).is_err()
+            {
+                lost += 1;
+            }
+            let _ = delete(&v, &id);
+        }
+        assert_eq!(lost, 0, "{lost} imports lost their file to a concurrent delete");
+    }
 
     #[test]
     fn update_tags_and_filters() {
