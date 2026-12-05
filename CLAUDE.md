@@ -11,7 +11,10 @@ Encrypted, local-first vault for personal documents. Brief: `docs/BRIEF.md`. Ris
 
 ## Rules
 
-- pnpm only. Builds need Strawberry Perl first on PATH: `export PATH="/c/Strawberry/perl/bin:$PATH"` (vendored OpenSSL for SQLCipher).
+- pnpm only. On Windows, builds need Strawberry Perl first on PATH: `export PATH="/c/Strawberry/perl/bin:$PATH"` (vendored OpenSSL for SQLCipher; macOS and Linux use their system perl).
+- Before the first build on any OS: `node scripts/fetch-pdfium.mjs` (pinned pdfium into `src-tauri/resources/pdfium/`, gitignored). Tauri bundles it; `cargo run`/`cargo test` find it through `DOSSIER_PDFIUM_DIR` in `.cargo/config.toml`.
+- Builds need CMake and a C++ compiler: tesseract-rs compiles Tesseract 5 and Leptonica once (about 10 min, cached in the user cache folder) and embeds the fast English and Thai models.
+- File reading (images, OCR, PDF pages) goes through `crates/core/src/platform` only; the per-OS choices are in `docs/decisions/cross-platform-reading.md`. CI (`.github/workflows/ci.yml`) runs the gate on Windows, macOS and Linux.
 - Never write document plaintext to disk outside an export the user starts. No plaintext in logs, errors or the audit log.
 - The AI talks to loopback Ollama only (`ai::is_loopback`). Never add a cloud model path.
 - Never move, rename or delete a user's original files.

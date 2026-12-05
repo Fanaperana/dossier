@@ -1,0 +1,11 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "targets": ["nsis", "msi"],
+    "resources": {
+      "resources/pdfium/pdfium.dll": "pdfium/pdfium.dll",
+      "resources/pdfium/LICENSE": "pdfium/LICENSE",
+      "resources/pdfium/licenses": "pdfium/licenses"
+    }
+  }
+}

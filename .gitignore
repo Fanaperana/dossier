@@ -6,3 +6,6 @@ tmp/
 *.log
 formal/kani-*.log
 .claude/worktrees/
+
+# pdfium library downloaded by scripts/fetch-pdfium.mjs
+src-tauri/resources/pdfium/

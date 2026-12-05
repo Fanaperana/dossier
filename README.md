@@ -2,7 +2,7 @@
 
 An encrypted vault for your personal documents, with a local AI that finds and files them.
 
-Passports, ID cards, driver's licences, tax forms, bank statements, bills, certificates: from any country, as photos, scans, PDFs or Office files, spread over your drives. Dossier sweeps your folders, reads each file with Windows OCR and a local AI model, and fills in the type, country, holder, number, dates and tags. You add what you want to keep to an encrypted vault. Then you find any document in seconds, see what is about to expire, and export a ready set of files when a form asks for them.
+Passports, ID cards, driver's licences, tax forms, bank statements, bills, certificates: from any country, as photos, scans, PDFs or Office files, spread over your drives. Dossier runs on Windows, macOS and Linux. It sweeps your folders, reads each file with OCR and a local AI model, and fills in the type, country, holder, number, dates and tags. You add what you want to keep to an encrypted vault. Then you find any document in seconds, see what is about to expire, and export a ready set of files when a form asks for them.
 
 For one person (or a family) who is tired of searching for the same documents again and again. Everything stays on your PC: no account, no cloud.
 
@@ -33,7 +33,7 @@ For one person (or a family) who is tired of searching for the same documents ag
 ## What it does
 
 - **Sweep**: pick folders or whole drives. Dossier finds photos (JPG, PNG, HEIC, TIFF, WebP), PDFs and Office files (DOCX, XLSX). It skips system, program, code, game and cache folders, icons and huge files. A second sweep reads only new or changed files. Your files are never moved, renamed or changed.
-- **Read**: the PDF text layer first, Windows OCR for photos and scans, and a local vision model for scripts that OCR misses (Thai, for example). Thai Buddhist-era dates (2570) become Gregorian (2027).
+- **Read**: the PDF text layer first, OCR for photos and scans (Windows OCR on Windows, Tesseract on macOS and Linux and for Thai on Windows without the Thai OCR pack), and a local vision model for scripts OCR misses and for blurred or shaken photos where OCR finds almost nothing. Thai Buddhist-era dates (2570) become Gregorian (2027).
 - **Understand**: a local model in [Ollama](https://ollama.com) names each file and fills in its facts and tags. Photos with no text are skipped without AI. Exact duplicates are found by hash.
 - **Inbox**: found files wait for a yes or no. Press `A` to add, `I` to ignore. Optional: add the files the AI is at least 85% sure about by themselves.
 - **Find**: keyword search (SQLite FTS5), search by meaning (local embeddings), and intent: "proof of address" lists bills, bank statements and other address proofs, newest first. Filter by type, country, tag and status (valid, expiring within 90 days, expired). `Ctrl K` searches from anywhere.
@@ -61,7 +61,7 @@ For one person (or a family) who is tired of searching for the same documents ag
 
 ## Requirements
 
-- Windows 10 or 11 (OCR, image decoding and PDF rendering use built-in Windows APIs).
+- Windows 10 or 11, macOS 11 or later, or Linux (built and tested on Ubuntu 22.04; needs WebKitGTK 4.1). See [Platforms](#platforms) for what was checked where.
 - For the AI (optional but recommended): [Ollama](https://ollama.com) and about 12 GB of disk for the models. A GPU with 8 GB or more is recommended.
 
   ```
@@ -71,8 +71,11 @@ For one person (or a family) who is tired of searching for the same documents ag
   ```
 
   Use the `-instruct` vision model. The plain `qwen3-vl:8b` tag is a thinking model: it ignores `think: false` and spends hundreds of tokens before it answers.
-- To build: Rust (stable, 2024 edition), Node 22, pnpm, the Visual Studio C++ build tools, and Strawberry Perl (for the vendored OpenSSL of SQLCipher).
-- Optional: more OCR languages in Windows Settings → Time & language → Language (for example Thai).
+- To build, on every OS: Rust (stable, 2024 edition), Node 22, pnpm, CMake and a C++ compiler (Tesseract is compiled from source once).
+  - Windows: the Visual Studio C++ build tools and Strawberry Perl (for the vendored OpenSSL of SQLCipher).
+  - macOS: the Xcode command line tools and CMake (`xcode-select --install`, `brew install cmake`).
+  - Linux (Debian/Ubuntu): `sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev patchelf cmake clang`, and `libheif1` to read iPhone (HEIC) photos.
+- Optional on Windows: more OCR languages in Settings → Time & language → Language. Thai is read without the Thai pack too (Tesseract stands in).
 
 ## Install and run
 
@@ -80,20 +83,23 @@ For one person (or a family) who is tired of searching for the same documents ag
 git clone <this repository> dossier
 cd dossier
 pnpm install
-export PATH="/c/Strawberry/perl/bin:$PATH"   # Git Bash; in PowerShell: $env:PATH = "C:\Strawberry\perl\bin;$env:PATH"
+node scripts/fetch-pdfium.mjs                # pinned pdfium for this OS into src-tauri/resources/pdfium (SHA-256 checked)
+export PATH="/c/Strawberry/perl/bin:$PATH"   # Windows only. Git Bash; in PowerShell: $env:PATH = "C:\Strawberry\perl\bin;$env:PATH"
 pnpm tauri dev
 ```
 
 `pnpm dev:app` does the same with the debug-only MCP bridge for UI automation (see Tests).
 
-The first build compiles OpenSSL and takes about 10 to 15 minutes. Later builds take about 30 s.
+The first build compiles OpenSSL, Tesseract and Leptonica and takes about 15 to 25 minutes. Later builds take about 30 s.
 
-Installer: `pnpm tauri build` writes an NSIS installer to `target/release/bundle/nsis/`.
+Installers: `pnpm tauri build` writes NSIS and MSI installers on Windows (`target/release/bundle/nsis/`, `msi/`),
+an app and a DMG on macOS (`macos/`, `dmg/`), and an AppImage and a .deb on Linux (`appimage/`, `deb/`).
+pdfium ships inside each (macOS: `Contents/Frameworks`). The `Installers` GitHub workflow builds all three.
 
 ## How it works
 
 ```
-sources ─▶ sweep (paths, sizes) ─▶ queue ─▶ read (text layer / Windows OCR) ─▶ local AI (vision or text model)
+sources ─▶ sweep (paths, sizes) ─▶ queue ─▶ read (text layer / OCR / vision) ─▶ local AI (vision or text model)
                                                                                      │
           vault (encrypted blobs + SQLCipher index) ◀─ Inbox: you add or ignore ◀──────┘
                   │
@@ -111,7 +117,8 @@ sources ─▶ sweep (paths, sizes) ─▶ queue ─▶ read (text layer / Windo
 ```
 crates/core/        vault, crypto, index, sweep, extraction, AI, search, packs, export, tokens,
                     pages and links, file versions, assistant, live folder watcher
-  src/winrt.rs      Windows OCR, image decoding, PDF rendering
+  src/platform/     reading files on each OS: OCR, image decoding, PDF pages (pdfium, Tesseract,
+                    WinRT on Windows, ImageIO on macOS, image + libheif on Linux)
   examples/         sweep_bench (filing accuracy), ask_bench (assistant), understand_one (one file),
                     pdf_peek (render an export)
 crates/mcp/         MCP server (axum) for delegated access, with tests
@@ -120,7 +127,9 @@ src-tauri/          Tauri v2 shell: commands, dossier:// protocol, auto-lock, MC
 src/                React 19 + Tailwind 4 UI (SparseCore Runbook look)
   components/editor CodeMirror + Markdoc page editor, [[ link picker, AI writing, Word export
   components/pdf    PDF editor (pdf.js to show, pdf-lib to write)
-scripts/fixtures/   generator for FAKE test documents (truth.json)
+scripts/fixtures/   generator for FAKE test documents (truth.json) and phone-photo versions of them
+scripts/fetch-pdfium.mjs  downloads the pinned pdfium build for this OS (SHA-256 checked)
+.github/workflows/  CI gate on Windows, macOS and Linux; installers for all three (manual or tag)
 formal/             model checker + models (lock lifecycle, crash-safe restore), TLA+, Kani runner
 docs/BRIEF.md       goal, limits and "done when"
 docs/SPEC.md        formal specification: state, operations, invariants, trusted base

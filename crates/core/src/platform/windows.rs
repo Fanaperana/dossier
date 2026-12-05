@@ -1,5 +1,6 @@
-//! Windows built-ins: image decoding (JPEG, PNG, HEIC with the codec, TIFF, BMP, WebP), PDF page
-//! rendering and OCR. No extra install is needed; OCR languages come from Windows language packs.
+//! Windows built-ins: image decoding (JPEG, PNG, HEIC with the codec, TIFF, BMP, WebP), OCR, and
+//! PDF page rendering (used only when pdfium is missing). No extra install is needed; OCR
+//! languages come from Windows language packs.
 
 use windows::Data::Pdf::{PdfDocument, PdfPageRenderOptions};
 use windows::Globalization::Language;
@@ -7,11 +8,15 @@ use windows::Graphics::Imaging::{
     BitmapAlphaMode, BitmapDecoder, BitmapEncoder, BitmapInterpolationMode, BitmapPixelFormat, BitmapRotation, BitmapTransform, ColorManagementMode, ExifOrientationMode, SoftwareBitmap,
 };
 use windows::Media::Ocr::OcrEngine;
-use windows::Storage::Streams::{DataReader, DataWriter, InMemoryRandomAccessStream};
+use windows::Storage::Streams::{Buffer, DataReader, DataWriter, InMemoryRandomAccessStream};
 use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_MULTITHREADED};
 use windows::core::HSTRING;
 
+use super::{is_heif, OcrText, OcrWord};
 use crate::error::{Error, Result};
+
+/// A decoded bitmap, ready for OCR or JPEG encoding.
+pub type Bitmap = SoftwareBitmap;
 
 fn ensure_init() {
     thread_local!(static INIT: () = {
@@ -35,11 +40,6 @@ fn pdf_open_err(e: windows::core::Error, with_password: bool) -> Error {
     } else {
         Error::Extract(format!("render pdf: {}", e.message()))
     }
-}
-
-/// HEIC and HEIF photos (iPhone) start with an ISO-BMFF `ftyp` box naming a HEIF brand.
-pub fn is_heif(bytes: &[u8]) -> bool {
-    bytes.len() >= 12 && &bytes[4..8] == b"ftyp" && matches!(&bytes[8..12], b"heic" | b"heix" | b"heim" | b"heis" | b"hevc" | b"hevx" | b"mif1" | b"msf1" | b"avif")
 }
 
 pub const HEIF_MISSING: &str = "Install HEIF Image Extensions from the Microsoft Store to read iPhone photos";
@@ -107,6 +107,12 @@ pub fn decode(bytes: &[u8]) -> Result<Image> {
 }
 
 impl Image {
+    /// An image from opaque BGRA pixels (a rendered PDF page), through an in-memory BMP so it
+    /// scales, turns and encodes like a decoded file.
+    pub fn from_bgra(width: u32, height: u32, bgra: &[u8]) -> Result<Image> {
+        decode(&bmp_file(width, height, bgra)?)
+    }
+
     /// A BGRA bitmap whose longest side is at most `max` pixels (never upscaled).
     pub fn bitmap(&self, max: u32) -> Result<SoftwareBitmap> {
         self.bitmap_turned(max, 0)
@@ -148,6 +154,51 @@ impl Image {
     }
 }
 
+/// A 32-bit top-down BMP file around BGRA pixels (the alpha byte is ignored by readers).
+fn bmp_file(width: u32, height: u32, bgra: &[u8]) -> Result<Vec<u8>> {
+    let size = width as usize * height as usize * 4;
+    if width == 0 || height == 0 || bgra.len() < size {
+        return Err(Error::Extract("empty page image".into()));
+    }
+    let mut out = Vec::with_capacity(54 + size);
+    out.extend_from_slice(b"BM");
+    out.extend_from_slice(&((54 + size) as u32).to_le_bytes());
+    out.extend_from_slice(&[0; 4]);
+    out.extend_from_slice(&54u32.to_le_bytes());
+    out.extend_from_slice(&40u32.to_le_bytes());
+    out.extend_from_slice(&(width as i32).to_le_bytes());
+    out.extend_from_slice(&(-(height as i32)).to_le_bytes()); // negative: rows top to bottom
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&32u16.to_le_bytes());
+    out.extend_from_slice(&[0; 24]); // BI_RGB, no compression; sizes and palette unused
+    out.extend_from_slice(&bgra[..size]);
+    Ok(out)
+}
+
+/// The pixels of a bitmap as RGB rows (for Tesseract).
+pub fn rgb(bmp: &SoftwareBitmap) -> Result<(u32, u32, Vec<u8>)> {
+    ensure_init();
+    let e = werr("read pixels");
+    let bgra = if bmp.BitmapPixelFormat().map_err(&e)? == BitmapPixelFormat::Bgra8 { bmp.clone() } else { SoftwareBitmap::Convert(bmp, BitmapPixelFormat::Bgra8).map_err(&e)? };
+    let (w, h) = (bgra.PixelWidth().map_err(&e)? as u32, bgra.PixelHeight().map_err(&e)? as u32);
+    let buf = Buffer::Create(w * h * 4).map_err(&e)?;
+    bgra.CopyToBuffer(&buf).map_err(&e)?;
+    let mut px = vec![0u8; buf.Length().map_err(&e)? as usize];
+    DataReader::FromBuffer(&buf).map_err(&e)?.ReadBytes(&mut px).map_err(&e)?;
+    // Premultiplied alpha over white; decoded photos and pages are opaque, so this is a copy.
+    let rgb = px
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .flat_map(|p| {
+            let a = p[3] as u32;
+            let mix = |c: u8| (c as u32 + (255 - a)).min(255) as u8;
+            [mix(p[2]), mix(p[1]), mix(p[0])]
+        })
+        .collect();
+    Ok((w, h, rgb))
+}
+
 pub fn encode_jpeg(bmp: &SoftwareBitmap) -> Result<Vec<u8>> {
     ensure_init();
     let e = werr("encode jpeg");
@@ -168,19 +219,15 @@ pub fn ocr_languages() -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Run OCR with every installed language (up to 4) and keep the result with the most letters.
-pub fn ocr(bmp: &SoftwareBitmap) -> Result<String> {
-    ocr_with(bmp, &ocr_languages().into_iter().take(4).collect::<Vec<_>>())
-}
-
 /// One fast OCR pass (English when installed), to compare page orientations.
-pub fn ocr_quick(bmp: &SoftwareBitmap) -> Result<String> {
+pub fn ocr_quick(bmp: &SoftwareBitmap) -> Result<OcrText> {
     let langs = ocr_languages();
     let one = langs.iter().find(|l| l.starts_with("en")).or(langs.first()).cloned();
     ocr_with(bmp, one.as_slice())
 }
 
-fn ocr_with(bmp: &SoftwareBitmap, langs: &[String]) -> Result<String> {
+/// OCR with each of `langs` and keep the result with the most letters.
+pub fn ocr_with(bmp: &SoftwareBitmap, langs: &[String]) -> Result<OcrText> {
     ensure_init();
     let e = werr("ocr");
     let max = OcrEngine::MaxImageDimension().map_err(&e)?;
@@ -188,18 +235,23 @@ fn ocr_with(bmp: &SoftwareBitmap, langs: &[String]) -> Result<String> {
     if w.max(h) > max {
         return Err(Error::Extract(format!("image is larger than the OCR limit of {max} px")));
     }
-    let mut best = String::new();
+    let mut best = OcrText::default();
     for tag in langs {
         let Ok(lang) = Language::CreateLanguage(&HSTRING::from(tag.as_str())) else { continue };
         let Ok(engine) = OcrEngine::TryCreateFromLanguage(&lang) else { continue };
         let result = engine.RecognizeAsync(bmp).map_err(&e)?.join().map_err(&e)?;
-        let mut text = String::new();
+        let mut read = OcrText::default();
         for line in result.Lines().map_err(&e)? {
-            text.push_str(&line.Text().map_err(&e)?.to_string());
-            text.push('\n');
+            read.text.push_str(&line.Text().map_err(&e)?.to_string());
+            read.text.push('\n');
+            for word in line.Words().map_err(&e)? {
+                let r = word.BoundingRect().map_err(&e)?;
+                let px = |v: f32| v.max(0.0).round() as u32;
+                read.words.push(OcrWord { text: word.Text().map_err(&e)?.to_string(), left: px(r.X), top: px(r.Y), width: px(r.Width), height: px(r.Height) });
+            }
         }
-        if letters(&text) > letters(&best) {
-            best = text;
+        if letters(&read.text) > letters(&best.text) {
+            best = read;
         }
     }
     Ok(best)
@@ -209,12 +261,9 @@ fn letters(s: &str) -> usize {
     s.chars().filter(|c| c.is_alphanumeric()).count()
 }
 
-/// Render PDF pages to PNG. Returns (page count, rendered pages).
-pub fn render_pdf(bytes: &[u8], width: u32, max_pages: u32) -> Result<(u32, Vec<Vec<u8>>)> {
-    render_pdf_with(bytes, None, width, max_pages)
-}
-
-/// As `render_pdf`, opening a protected PDF with `password` (kept in memory only).
+/// Render PDF pages to PNG with the Windows renderer, opening a protected PDF with `password`
+/// (kept in memory only). Returns (page count, rendered pages). Only used without pdfium: it is
+/// slower and cannot open AES-256 PDFs.
 pub fn render_pdf_with(bytes: &[u8], password: Option<&str>, width: u32, max_pages: u32) -> Result<(u32, Vec<Vec<u8>>)> {
     ensure_init();
     let e = werr("render pdf");
@@ -252,8 +301,24 @@ mod tests {
     #[test]
     fn heif_is_detected_by_its_header() {
         assert!(is_heif(&heic_header()));
-        assert!(!is_heif(b"\xFF\xD8\xFF\xE0\0\x10JFIF\0"));
-        assert!(!is_heif(b"short"));
+    }
+
+    #[test]
+    fn a_rendered_page_round_trips_through_bmp() {
+        // 3 x 2 pixels: a red top row and a blue bottom row (BGRA).
+        let mut px = Vec::new();
+        for _ in 0..3 {
+            px.extend_from_slice(&[0, 0, 255, 255]);
+        }
+        for _ in 0..3 {
+            px.extend_from_slice(&[255, 0, 0, 255]);
+        }
+        let img = Image::from_bgra(3, 2, &px).unwrap();
+        assert_eq!((img.width, img.height), (3, 2));
+        let (w, h, rgb) = rgb(&img.bitmap(10).unwrap()).unwrap();
+        assert_eq!((w, h), (3, 2));
+        assert_eq!(&rgb[..3], &[255, 0, 0], "top row is red");
+        assert_eq!(&rgb[9..12], &[0, 0, 255], "bottom row is blue");
     }
 
     #[test]

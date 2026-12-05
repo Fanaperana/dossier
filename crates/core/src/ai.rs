@@ -122,7 +122,7 @@ impl Ai {
         ok
     }
 
-    fn post(&self, path: &str, body: &Value) -> Result<Value> {
+    pub(crate) fn post(&self, path: &str, body: &Value) -> Result<Value> {
         let url = format!("{}{}", self.cfg.url.trim_end_matches('/'), path);
         let mut resp = self.agent.post(&url).send_json(body).map_err(|e| {
             // (A closed port on Windows is refused only after about 2 s: that is a connect timeout.)
