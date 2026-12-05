@@ -21,6 +21,63 @@ export interface Group<T> {
   rows: T[];
 }
 
+/**
+ * The list keys shared by the table and the cards view: J/K or the arrows move the side
+ * preview, X selects the previewed row, Enter opens the preview, / focuses search, Esc closes.
+ */
+export function useListKeys<T extends { id: string }>({
+  ordered,
+  peek,
+  onPeek,
+  selected,
+  onSelect,
+  searchRef,
+}: {
+  ordered: T[];
+  peek: string | undefined;
+  onPeek(id: string | undefined): void;
+  selected?: Set<string>;
+  onSelect?(next: Set<string>): void;
+  searchRef?: RefObject<HTMLInputElement | null>;
+}) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement;
+      const typing = t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable;
+      if (document.querySelector('[role="dialog"]')) return;
+      if (e.key === '/' && !typing && searchRef?.current) {
+        e.preventDefault();
+        searchRef.current.focus();
+        return;
+      }
+      if (e.key === 'Escape') {
+        if (typing) (t as HTMLInputElement).blur();
+        else if (peek) onPeek(undefined);
+        return;
+      }
+      if (typing || e.ctrlKey || e.metaKey || e.altKey || !ordered.length) return;
+      const i = ordered.findIndex((r) => r.id === peek);
+      if (e.key === 'j' || e.key === 'ArrowDown') {
+        e.preventDefault();
+        onPeek(ordered[Math.min(ordered.length - 1, i + 1)]!.id);
+      } else if (e.key === 'k' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        onPeek(ordered[Math.max(0, i - 1)]!.id);
+      } else if (e.key === 'Enter' && !peek && e.target === document.body) {
+        e.preventDefault();
+        onPeek(ordered[0]!.id);
+      } else if (e.key === 'x' && peek && onSelect && selected) {
+        const next = new Set(selected);
+        if (next.has(peek)) next.delete(peek);
+        else next.add(peek);
+        onSelect(next);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+}
+
 /** Notion-like table: CSS grid rows, sortable headers, optional groups, side preview, J/K keys. */
 export function DataTable<T extends { id: string }>({
   label,
@@ -64,39 +121,7 @@ export function DataTable<T extends { id: string }>({
   const grid = { gridTemplateColumns: check + cols.map((c) => c.width).join(' ') };
   const ordered = groups ? groups.flatMap((g) => (closed.has(g.key) ? [] : g.rows)) : rows;
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const t = e.target as HTMLElement;
-      const typing = t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable;
-      if (document.querySelector('[role="dialog"]')) return;
-      if (e.key === '/' && !typing && searchRef?.current) {
-        e.preventDefault();
-        searchRef.current.focus();
-        return;
-      }
-      if (e.key === 'Escape') {
-        if (typing) (t as HTMLInputElement).blur();
-        else if (peek) onPeek(undefined);
-        return;
-      }
-      if (typing || e.ctrlKey || e.metaKey || e.altKey || !ordered.length) return;
-      const i = ordered.findIndex((r) => r.id === peek);
-      if (e.key === 'j' || e.key === 'ArrowDown') {
-        e.preventDefault();
-        onPeek(ordered[Math.min(ordered.length - 1, i + 1)]!.id);
-      } else if (e.key === 'k' || e.key === 'ArrowUp') {
-        e.preventDefault();
-        onPeek(ordered[Math.max(0, i - 1)]!.id);
-      } else if (e.key === 'x' && peek && onSelect && selected) {
-        const next = new Set(selected);
-        if (next.has(peek)) next.delete(peek);
-        else next.add(peek);
-        onSelect(next);
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  });
+  useListKeys({ ordered, peek, onPeek, selected, onSelect, searchRef });
 
   useEffect(() => {
     if (peek) tableRef.current?.querySelector(`[data-id="${CSS.escape(peek)}"]`)?.scrollIntoView({ block: 'nearest' });

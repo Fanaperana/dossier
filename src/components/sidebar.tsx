@@ -47,7 +47,7 @@ function sameFilter(route: Route, f: DocFilter) {
 }
 
 function WorkspaceSwitcher() {
-  const { info, lock } = useApp();
+  const { info, lock, switchVault } = useApp();
   return (
     <DropdownMenu.Root>
       <DropdownMenu.Trigger className="flex h-12 w-full items-center gap-2 px-3 text-left outline-none hover:bg-hover">
@@ -68,7 +68,7 @@ function WorkspaceSwitcher() {
           <DropdownMenu.Item onSelect={lock} className="flex h-8 cursor-default items-center gap-2 rounded-md px-2 outline-none data-[highlighted]:bg-hover">
             <Lock className="size-4 text-muted-foreground" /> Lock now
           </DropdownMenu.Item>
-          <DropdownMenu.Item onSelect={lock} className="flex h-8 cursor-default items-center gap-2 rounded-md px-2 outline-none data-[highlighted]:bg-hover">
+          <DropdownMenu.Item onSelect={switchVault} className="flex h-8 cursor-default items-center gap-2 rounded-md px-2 outline-none data-[highlighted]:bg-hover">
             <Layers className="size-4 text-muted-foreground" /> Switch or create vault…
           </DropdownMenu.Item>
         </DropdownMenu.Content>

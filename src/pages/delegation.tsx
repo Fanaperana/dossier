@@ -1,12 +1,12 @@
 import { Bot, CircleAlert, KeyRound, Plus, ShieldCheck, ShieldOff } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { CopySecretButton } from '@/components/secret';
+import { CLIPBOARD_KEEPS, CopySecretButton } from '@/components/secret';
 import { TagInput } from '@/components/tag-input';
 import { Button, Dialog, Field, Input, Pill, SectionLabel, Switch, TagPill } from '@/components/ui';
 import { api, type AuditEntry, type McpInfo, type Scope, type TokenInfo } from '@/lib/api';
 import { useApp } from '@/lib/store';
 import { useToast } from '@/lib/toast';
-import { cn, day, daysUntil, message, relative } from '@/lib/utils';
+import { cn, day, daysUntil, message, modKey, relative } from '@/lib/utils';
 
 /** A block that holds the token: Copy clears the clipboard after 60 s (`copySecret`). */
 function CopyBlock({ label, text }: { label: string; text: string }) {
@@ -165,7 +165,7 @@ export function DelegationPage() {
               label="Other MCP clients (JSON)"
               text={JSON.stringify({ mcpServers: { dossier: { type: 'http', url: mcp.url, headers: { Authorization: `Bearer ${secret.token}` } } } }, null, 2)}
             />
-            <p className="text-[11.5px] text-faint">Windows may keep what you copy in clipboard history (Win+V) and, if clipboard sync is on, in the cloud. Dossier clears the clipboard 60 s after a copy if it still holds the token: paste it into your agent's settings now.</p>
+            <p className="text-[11.5px] text-faint">{CLIPBOARD_KEEPS} Dossier clears the clipboard 60 s after a copy if it still holds the token: paste it into your agent's settings now.</p>
             <div className="flex justify-end">
               <Button variant="primary" onClick={() => setSecret(null)}>
                 Done
@@ -196,7 +196,7 @@ function CreateToken({ onClose, onCreated }: { onClose(): void; onCreated(name: 
             <TagInput value={scope.tags_any} onChange={(t) => setScope({ ...scope, tags_any: t })} placeholder="tax, income…" />
           </div>
         </Field>
-        <Field label="Only these types" hint="Ctrl-click to choose several. Leave empty for no type limit.">
+        <Field label="Only these types" hint={`${modKey}-click to choose several. Leave empty for no type limit.`}>
           <select multiple value={scope.types_any} onChange={(e) => setScope({ ...scope, types_any: [...e.target.selectedOptions].map((o) => o.value) })} className="h-28 w-full rounded-md border border-input bg-card text-[12.5px]">
             {meta.doc_types.map((t) => (
               <option key={t.id} value={t.id}>{t.group} · {t.label}</option>

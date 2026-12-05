@@ -104,17 +104,17 @@ function Unlocked() {
 }
 
 export function App() {
-  const [state, setState] = useState<{ info: VaultInfo | null; meta: Meta | null; ready: boolean }>({ info: null, meta: null, ready: false });
+  const [state, setState] = useState<{ info: VaultInfo | null; meta: Meta | null; ready: boolean; switching?: boolean }>({ info: null, meta: null, ready: false });
 
   useEffect(() => {
     void Promise.all([api.lockState(), api.meta()]).then(([l, meta]) => setState({ info: l.info, meta, ready: true }));
-    const off = listen('locked', () => setState((s) => ({ ...s, info: null })));
+    const off = listen('locked', () => setState((s) => ({ ...s, info: null, switching: false })));
     return () => void off.then((f) => f());
   }, []);
 
-  const lock = useCallback(() => {
+  const lock = useCallback((switching?: boolean) => {
     void api.lock();
-    setState((s) => ({ ...s, info: null }));
+    setState((s) => ({ ...s, info: null, switching: !!switching }));
   }, []);
 
   if (!state.ready || !state.meta) {
@@ -124,7 +124,7 @@ export function App() {
       </div>
     );
   }
-  if (!state.info) return <LockScreen onUnlocked={(info) => setState((s) => ({ ...s, info }))} />;
+  if (!state.info) return <LockScreen switching={state.switching} onUnlocked={(info) => setState((s) => ({ ...s, info, switching: false }))} />;
   return (
     <AppProvider key={state.info.id} info={state.info} meta={state.meta} onLock={lock}>
       <Unlocked />
