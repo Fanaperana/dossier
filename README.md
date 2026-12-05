@@ -30,6 +30,8 @@ For one person (or a family) who is tired of searching for the same documents ag
 | **Hover preview** | **Restore a backup on a new PC** |
 | ![Hover preview](docs/screenshot-hover.png) | ![Restore](docs/screenshot-restore.jpg) |
 
+**User manual:** [`docs/manual/`](docs/manual/README.md): a quick start, a glossary and one chapter per screen, written for non-technical users.
+
 ## What it does
 
 - **Sweep**: pick folders or whole drives. Dossier finds photos (JPG, PNG, HEIC, TIFF, WebP), PDFs and Office files (DOCX, XLSX). It skips system, program, code, game and cache folders, icons and huge files. A second sweep reads only new or changed files. Your files are never moved, renamed or changed.
@@ -54,9 +56,15 @@ For one person (or a family) who is tired of searching for the same documents ag
 
 - One random 256-bit data key per vault. It is stored twice, wrapped with keys derived (Argon2id, 64 MiB, 3 passes) from your passphrase and from a recovery key that is shown once.
 - Files and thumbnails: XChaCha20-Poly1305, one blob per file, named by a keyed hash. The index (facts, text, tags, audit log): SQLCipher.
-- Decrypted bytes go to the window from memory through a custom protocol. Plaintext is written to disk only when you export or save a copy to a place you choose.
-- The vault locks itself after 15 idle minutes (you can change this). A locked vault shows and serves nothing, MCP included.
-- The AI address must be on this PC (`127.0.0.1` or `localhost`); other addresses are refused.
+- Decrypted bytes go to the window from memory through a custom protocol. Plaintext is written to disk only when you export or save a copy to a place you choose; system folders (Windows, Program Files, Startup) are refused as targets.
+- The vault locks itself after 15 minutes without input (you can change this); background work does not keep it open. Locking is immediate and cancels AI work in progress. With unsaved edits, Dossier warns 30-50 s before and saves them as a version if you do nothing.
+- The AI address must be on this PC (`127.0.0.1`, `localhost` or `[::1]`); proxy settings and redirects are ignored, so requests go only there.
+- Changing the passphrase keeps the same data key: an old copy of the vault (a backup, a synced folder's history) still opens with the old passphrase. **Settings → Also replace the data key** re-encrypts everything under a new key, gives a new recovery key and revokes access tokens; an interrupted rotation leaves the vault openable with either the old or the new secret.
+- After a recovery-key unlock you can set a new passphrase right away.
+- Backups carry a tamper check keyed by the vault's key; the first unlock after a restore refuses a backup changed after it was made.
+- A vault open on another PC (in a synced folder) is refused unless you choose **Open anyway**, and sync conflict copies of the index are reported.
+- Delegated access (MCP): a facts-only token sees only type, dates, holder, number and tags, and searches only those; scope limits that name nothing are refused.
+- A fresh-context security review was done on 2026-12-05; its 17 findings (1 high, 4 medium, the rest low) are fixed or documented in `docs/SPEC.md`.
 - Measured on the test vault below: 23 files on disk, 0 hits for names and numbers from the documents.
 
 ## Requirements
@@ -139,7 +147,7 @@ docs/TEST-PLAN.md   the user test plan; results in docs/test-runs/
 ## Tests and measurements
 
 ```
-cargo test --workspace                                   # core (incl. property tests), MCP, pure, model and app tests
+cargo test --workspace                                   # 107 core (incl. property tests), 7 MCP, 7 model, 6 pure, 5 app
 cargo clippy --workspace --all-targets -- -D warnings
 pnpm typecheck
 node scripts/fixtures/make.mjs                           # 13 fake files: IDs (US, Thai), licence, W-2, bills,
@@ -236,18 +244,23 @@ Installer sizes (measured): Windows NSIS 15.3 MB, MSI 19.7 MB (program 36.9 MB);
 - Linux reads HEIC photos only when libheif is installed (`libheif1`; the .deb recommends it).
 - On Windows without the Thai OCR pack, every photo and scanned page is also read by Tesseract (about 0.2 to 0.4 s more per page) so that Thai is not missed.
 - The vision pass for blurred photos costs one more call to the vision model (about 5 s on an RTX 3060) per photo where OCR finds almost no text. Motion-blurred photos still lose most expiry dates and countries.
-- Password-protected PDFs are not read and not merged into exports (they are listed with a clear reason).
-- In a merged PDF export, Office files become plain text pages in Helvetica; characters outside Latin-1 (Thai, for example) show as `?`. The zip export keeps the original files.
-- HEIC photos need the HEIF extension on Windows and libheif on Linux (macOS reads them built in).
-- The AI can be wrong (for example the holder of a Thai house registration). Values you type are never overwritten by a new AI run.
-- No sync between PCs yet. Put the vault folder in a synced folder for an off-site encrypted copy, and use it on one PC at a time.
-- There is no phone app yet.
-- Ask Dossier runs on an 8B local model: it can still misread a question. Check numbers in the document itself; every answer links to its documents.
+- Password-protected PDFs are read after you enter the password (Inbox → Errors, or the document panel); the password is kept in memory only and forgotten on lock. They are not merged into PDF exports (listed with a clear reason).
+- In a merged PDF export, Office files become plain text pages in an embedded Noto Sans Thai font (Latin and Thai, Thai not shaped). Other scripts, such as Cyrillic or Chinese, show as `?`. The zip export keeps the original files.
+- HEIC photos need the HEIF extension on Windows (and on some PCs HEVC Video Extensions; Dossier says which) and libheif on Linux; macOS reads them built in.
+- The AI can be wrong. Dates, numbers and the country it reads must be printed in the file's text, or they are left empty, so a bill that shows only a city may get no country. Values and titles you type are never overwritten by a new AI run.
+- A document you delete is not offered again by a sweep (its file is remembered by content). Add the file by hand to bring it back.
+- No sync between PCs. Put the vault folder in a synced folder for an off-site encrypted copy and use it on one PC at a time; Dossier refuses a vault another PC has open (seen in the last 3 minutes) unless you choose Open anyway.
+- There is no phone app yet (a read-only companion is sketched in `docs/PHONE.md`).
+- Ask Dossier runs on an 8B local model: it can still misread a question. When an answer gives a date or number that is not in the documents it read, it adds "Check this in the document"; every answer links to its documents.
 - Fill from my vault proposes values; you apply them. It fills only what the facts cover (not, for example, your phone number).
-- The PDF editor writes Thai text without complex shaping, so combining marks can sit slightly off. Freehand ink can be moved, not resized.
-- Word documents are edited as pages and exported again; the original layout (fonts, images, page setup) is not kept.
-- The page editor's Word export has no images, and tables are plain.
-- The formal proofs are bounded (input sizes in `formal/RESULTS.md`) and cover the core rules, not the UI, OCR or AI quality. The TLA+ models have not been run with TLC; the same models are checked by `formal/models`.
+- In the PDF editor, Thai in form fields is written without complex shaping, so combining marks in a field value can sit slightly off (text boxes are shaped). Text boxes and field values use Sans, Serif or Mono (Courier); Thai always uses the embedded Thai font.
+- After a redaction, choose "Save and delete older versions" (or "Save as new document") so the unredacted file leaves the vault. Backups made before still hold it.
+- Word documents are edited as pages and exported again; the original layout (fonts, page setup) is not kept. The page editor's Word export embeds images linked alone on a line and turns tables into Word tables.
+- Copying a recovery key or token goes through the system clipboard (Windows clipboard history and cloud clipboard, if on); Dossier clears it after 60 s. Printing may leave a copy in the print queue.
+- WebView2 crash reports (in the app's data folder) can hold decrypted page memory; Dossier does not change WebView2's crash reporting.
+- Backups made before a data-key rotation still open with the old passphrase and old recovery key: make a new backup and delete the old ones.
+- A backup whose manifest is over 16 MB (about 100,000 files) or with a file over 2 GB is refused.
+- The formal proofs are bounded (input sizes in `formal/RESULTS.md`) and cover the core rules, not the UI, OCR or AI quality. The TLA+ models have not been run with TLC (running the TLA+ tools was not permitted in this environment); the same models are checked by `formal/models`, and a smoke test runs the real lock code under racing threads.
 
 ## License
 
