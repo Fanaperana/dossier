@@ -46,18 +46,19 @@ Press `Ctrl K` (`⌘K` on a Mac), or click **Search** at the top of the sidebar.
 With nothing typed, it lists **Recent documents** and all commands. Type to search:
 
 ![The command palette while searching for passport](img/palette-search.png)
-<!-- shot: [Personal] Personal vault, Ctrl K, type `passport`. Shows "Ask Dossier: passport", the Documents group with both passports and "See all results for “passport”". Light, 1280x800. -->
+<!-- shot: [Personal] Personal vault, Ctrl K, type `passport`. Shows the Documents group with both passports, "See all results for “passport”", then "Ask Dossier: passport". Light, 1280x800. -->
 
-- **Ask**: *Ask Dossier: your words* (once you typed 3 or more characters). Opens Ask Dossier with the question.
 - **Documents**: matching documents. Choose one to open it in the side preview.
 - **See all results for “…”**: opens the full result list.
 - **Pages**: matching pages.
+- **Ask**: *Ask Dossier: your words* (once you typed 3 or more characters). Opens Ask Dossier with the question.
 - The commands that match your words.
 
 Use `↑` / `↓` to move and `Enter` to choose, or click.
 
-Note: With 3 or more characters typed, the first line is *Ask Dossier: …*. `Enter` right away asks the AI.
-Move down with `↓` first to open a document.
+`Enter` right away opens the top document, so a search such as `passport` opens the first passport. When your words
+read like a question (they end with `?`, or start with *what*, *when*, *where*, *which*, *who*, *how*, *is*, *do*,
+*does* or *can*), **Ask** is the first line instead and `Enter` asks the AI.
 
 Commands:
 
@@ -102,7 +103,7 @@ on a good graphics card.
 ### Check this in the document
 
 Dossier checks the dates and numbers in each answer against the documents the AI read. If the answer states a value
-that is not in those documents, a last line says, for example:
+that is not in those documents, a last line in an amber note box says, for example:
 
 **Check this in the document:** *2031-03-15 is not in the documents I read.*
 
@@ -112,7 +113,8 @@ Note: Always check important numbers in the document itself. The answer links to
 
 ### When Ask does not work
 
-The message shows in red under your question:
+The message shows in red under your question. Your question stays in the box, so you can fix the cause and press
+`Enter` again:
 
 - *Local AI is off. Turn it on in Settings.*: the AI is switched off.
 - *local AI is not available: no answer from Ollama at …*: Ollama is not running. Start it, then ask again.

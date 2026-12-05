@@ -70,3 +70,22 @@ export function untilText(days: number) {
 }
 
 export const modKey = navigator.userAgent.includes('Mac') ? '⌘' : 'Ctrl';
+
+/** The platform the window runs on, from the user agent (the same source as `modKey`). */
+export const platform: 'mac' | 'windows' | 'linux' = navigator.userAgent.includes('Mac')
+  ? 'mac'
+  : navigator.userAgent.includes('Windows')
+    ? 'windows'
+    : 'linux';
+
+/** Join a folder and a name with the separator the folder already uses ("/" when it has none). */
+export function joinPath(dir: string, name: string) {
+  if (/[\\/]$/.test(dir)) return `${dir}${name}`;
+  return `${dir}${dir.includes('\\') ? '\\' : '/'}${name}`;
+}
+
+/** True for text that reads like a question: ends with "?" or starts with a question word. */
+export function looksLikeQuestion(text: string) {
+  const t = text.trim().toLowerCase();
+  return t.endsWith('?') || /^(what|when|where|which|who|how|is|do|does|can)\b/.test(t);
+}
