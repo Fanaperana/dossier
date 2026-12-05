@@ -67,7 +67,8 @@ Drag one or more files from Explorer (or Finder) onto the Dossier window.
 - **Copy link** on a document (or `Ctrl C` with a document open in the list) copies `[[file:id|Title]]`. It pastes as a
   chip in a page, and as plain text in other apps.
 - **Copy** on a recovery key or an access token copies a secret. Dossier warns you:
-  *Windows may keep it in clipboard history (Win+V) and, if clipboard sync is on, in the cloud.* Dossier clears the
+  *Windows may keep what you copy in clipboard history (Win+V) and, if clipboard sync is on, in the cloud.* (on a Mac:
+  Universal Clipboard and clipboard managers; on Linux: clipboard managers). Dossier clears the
   clipboard 60 seconds later if it still holds that secret. Paste it right away.
 
 Warning: To stop Windows from keeping copies, turn off **Clipboard history** and **Sync across devices** in Windows

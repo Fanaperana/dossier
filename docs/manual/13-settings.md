@@ -16,7 +16,7 @@ anywhere else.*
 | --- | --- |
 | **Use local AI** | Off: *files are sorted by keywords only*. Ask Dossier, Ask AI in pages and Fill from my vault need it on. |
 | **Ollama address** | Where Ollama listens. Default `http://127.0.0.1:11434`. *Only addresses on this PC are accepted.* |
-| **Vision model** | *Reads photos and scans directly, including Thai and other scripts that Windows OCR misses.* Default `qwen3-vl:8b-instruct`. |
+| **Vision model** | *Reads photos and scans directly, including Thai and other scripts that OCR misses.* Default `qwen3-vl:8b-instruct`. |
 | **Text model** | *Used when there is no page image (Office files) or no vision model.* Also answers Ask Dossier. Default `qwen3:8b`. |
 | **Search model** | *Lets search find documents by meaning, not only by words.* Default `nomic-embed-text`. |
 
@@ -71,8 +71,9 @@ Add-WindowsCapability -Online -Name "Language.OCR~~~th-TH~0.0.1.0"
 
 *The vision model reads these scripts already, so this is optional.*
 
-On macOS and Linux (support is being added), Dossier reads text with Tesseract, with English and Thai built in, so
-there is nothing to install.
+On macOS and Linux (support is being added), the card says *Dossier reads the text in photos and scans with its
+built-in OCR (Tesseract). These languages come with it.* and lists them. There is nothing to install, so the Windows
+steps above are not shown.
 
 ## Security
 
@@ -106,8 +107,9 @@ Do this if someone may know your old passphrase or has seen your recovery key.
    reopens.*
 3. Click **Change**. Wait: the vault closes, every file is encrypted again, and the vault opens again.
 4. The window **Your new recovery key** shows the new key: *The data key was replaced. Your old recovery key no longer
-   works: this one is shown only now.*
-5. Write it down or click **Print**, then click **I wrote it down**.
+   works: this one is shown only now. Close only after you saved it.*
+5. Write it down or click **Print**, then click **I wrote it down**. If you press `Esc` or click **×** instead, the window
+   asks *Did you save the new recovery key?*: **Yes, close** closes it, **Go back** keeps the key on screen.
 6. Make a new backup and delete the old ones: *Backups made before today still open with the old passphrase and old
    recovery key.*
 7. Make new tokens for your agents if you need them ([chapter 11](11-delegation-and-mcp.md)).

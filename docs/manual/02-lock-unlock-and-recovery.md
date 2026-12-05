@@ -17,7 +17,9 @@ You see the lock screen.
 ![The vault menu at the top of the sidebar, with Lock now and Switch or create vault](img/vault-menu.png)
 <!-- shot: [Personal] Unlocked Personal vault, Home. Click the vault name "Personal" at the top left of the sidebar so its menu opens (document count, Lock now, Switch or create vault…). Light, 1280x800. -->
 
-**Switch or create vault…** in the same menu also locks the vault, so you can pick another vault or click **New vault**.
+**Switch or create vault…** in the same menu locks the vault and shows the list of your vaults, even if you have only
+one, with **Open a vault…**, **New vault** and **Restore a backup…** under it. Pick a vault and type its passphrase, or
+choose one of those buttons.
 
 ### Unsaved changes
 
@@ -25,8 +27,13 @@ If a screen has changes that are not saved yet (for example the PDF editor), Loc
 **You have unsaved changes** with **Cancel**, **Discard** and **Save**. Pages save by themselves, so they ask only
 if saving failed. See [chapter 9](09-pdf-editor.md#leaving-with-unsaved-changes).
 
-Warning: Auto-lock does not ask. If the vault locks itself while the PDF editor has unsaved edits, those edits are
-lost. Save before you leave the PC.
+If the vault is about to lock itself while a screen has unsaved changes (the PDF editor, a page still saving), a box
+at the bottom right says about 30 to 50 seconds before: *Dossier will lock in N s. You have unsaved changes; if you do
+nothing, they are saved as a version first.*
+
+- **Keep working** (or any click or key press) counts as activity, so the vault does not lock yet.
+- **Save now** saves at once. The vault still locks on time if you then leave the PC.
+- If you do nothing, Dossier saves a version a few seconds before the lock. The lock is never delayed.
 
 ### What keeps the vault open
 

@@ -7,7 +7,7 @@ import { GROUP_TONE, iconByName } from '@/lib/meta';
 import { allDocs, useApp } from '@/lib/store';
 import { setTheme } from '@/lib/theme';
 import { useToast } from '@/lib/toast';
-import { cn } from '@/lib/utils';
+import { cn, looksLikeQuestion, modKey } from '@/lib/utils';
 import { PASTE_EVENT, readClipboard } from './paste-catcher';
 import { pickFiles } from './sidebar';
 import { toneText } from './ui';
@@ -62,21 +62,32 @@ export function CommandPalette({ open, setOpen }: { open: boolean; setOpen(v: bo
     </Command.Item>
   );
 
+  // Enter runs the first item. A search opens the top document; Ask comes first only for a question.
+  const showAsk = q.trim().length > 2;
+  const askFirst = showAsk && looksLikeQuestion(q);
+  const askGroup = showAsk && (
+    <Command.Group heading="Ask" className={groupClass}>
+      {item('ask-ai', <Sparkles className="text-purple" />, <span>Ask Dossier: <span className="text-muted-foreground">{q}</span></span>, () => go({ name: 'ask', question: q }))}
+    </Command.Group>
+  );
+  // Results arrive after a short delay: select the top item again when they do, so Enter opens it.
+  const [selected, setSelected] = useState('');
+  const top = askFirst ? 'ask-ai' : hits[0] ? `doc-${hits[0].id}` : pageHits[0] ? `page-${pageHits[0].id}` : showAsk ? 'ask-ai' : '';
+  useEffect(() => {
+    if (top) setSelected(top);
+  }, [top]);
+
   return (
     <Dialog.Root open={open} onOpenChange={setOpen}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-40 bg-black/35" />
         <Dialog.Content aria-describedby={undefined} className="fixed left-1/2 top-[14%] z-50 w-[600px] max-w-[calc(100vw-32px)] -translate-x-1/2 overflow-hidden rounded-xl border border-border bg-popover shadow-xl">
           <Dialog.Title className="sr-only">Search</Dialog.Title>
-          <Command loop shouldFilter={false}>
+          <Command loop shouldFilter={false} value={selected} onValueChange={setSelected}>
             <Command.Input value={q} onValueChange={setQ} autoFocus placeholder="Find a document, or type a command…" className="h-11 w-full border-b border-border bg-transparent px-3 text-[14px] outline-none placeholder:text-faint" />
             <Command.List className="max-h-[420px] overflow-auto p-1">
               <Command.Empty className="py-6 text-center text-[13px] text-muted-foreground">No results.</Command.Empty>
-              {q.trim().length > 2 && (
-                <Command.Group heading="Ask" className={groupClass}>
-                  {item('ask-ai', <Sparkles className="text-purple" />, <span>Ask Dossier: <span className="text-muted-foreground">{q}</span></span>, () => go({ name: 'ask', question: q }))}
-                </Command.Group>
-              )}
+              {askFirst && askGroup}
               {hits.length > 0 && (
                 <Command.Group heading={q ? 'Documents' : 'Recent documents'} className={groupClass}>
                   {hits.map((d) => {
@@ -103,6 +114,7 @@ export function CommandPalette({ open, setOpen }: { open: boolean; setOpen(v: bo
                   )}
                 </Command.Group>
               )}
+              {!askFirst && askGroup}
               {(
                 [
                   ['go home', <Home />, 'Home', () => go({ name: 'home' })],
@@ -128,7 +140,7 @@ export function CommandPalette({ open, setOpen }: { open: boolean; setOpen(v: bo
                     'Paste from clipboard…',
                     () =>
                       void readClipboard().then((clip) =>
-                        clip ? window.dispatchEvent(new CustomEvent(PASTE_EVENT, { detail: clip })) : toast('The clipboard is empty or could not be read. Press Ctrl V in the window instead.', 'error'),
+                        clip ? window.dispatchEvent(new CustomEvent(PASTE_EVENT, { detail: clip })) : toast(`The clipboard is empty or could not be read. Press ${modKey} V in the window instead.`, 'error'),
                       ),
                   ],
                   ['sweep now scan', <RefreshCw />, 'Sweep sources now', () => void api.sweep()],

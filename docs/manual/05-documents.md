@@ -57,8 +57,9 @@ type, country and a status icon. Dossier remembers your choice next time.
 ![All documents as cards](img/docs-cards.png)
 <!-- shot: [Personal] Personal vault, All documents, Cards view, no preview. Light, 1280x800. -->
 
-Note: In the cards view you cannot tick documents, and `J` / `K` do not move between them. Switch back to the
-table for that.
+The cards view works like the table: `J` / `K` move the preview, `X` ticks the document in the preview, and `Enter`
+on a card (or a click) opens its preview. Point at a card to see its tick box in the top left corner; a ticked card
+keeps it shown. The header then shows **N selected** with **One PDF** and **Zip**, as in the table.
 
 ## The side preview
 
@@ -182,7 +183,11 @@ When you save an edit in the PDF editor, the old file is kept as a version. The 
 note, its size and its age.
 
 - **Open** downloads that version.
-- **Restore** puts it back. The file you had becomes a version itself. Message: *Restored. The file you had is now a version.*
+- **Restore** asks first in the same line: *Replace the current file?* Click **Restore** to put the version back, or
+  **Cancel**. The file you had becomes a version itself. Message: *Restored. The file you had is now a version.*
+- **Delete older versions** (under the list) deletes every version of this document; the current file stays. It asks
+  first in the same line: *Delete every earlier version? They cannot be restored.* Use it after a redaction, so the
+  unredacted file is gone from the vault. Message: *Older versions deleted.*
 
 ![The Versions tab of an edited W-2](img/docs-versions.png)
 <!-- shot: [Personal] Personal vault, side preview of a document with at least one version (W-2 2025 Acme if it has one; else open the W-2 in the PDF editor, add a text box, Save, Back). Versions tab open. Light, 1280x800. -->
@@ -209,7 +214,7 @@ Message: *Copied a link to "…".* Paste it into a page to get a link chip.
 
 ## Export several documents
 
-1. In the table, tick the documents (or press `X` on the one in the preview). The header shows **N selected**.
+1. In the table or the cards view, tick the documents (or press `X` on the one in the preview). The header shows **N selected**.
 2. Click **One PDF** (all files merged into one PDF) or **Zip** (the original files in one zip).
 3. Choose where to save and click **Save**.
 4. A message says how many files and pages were exported, and lists any file that was skipped and why.

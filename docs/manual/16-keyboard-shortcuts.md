@@ -30,7 +30,8 @@ Single-letter keys work only when the cursor is not in a text field. Press `Esc`
 | `Esc` | Leave the search box; press again to close the preview. |
 | `Ctrl C` (no text selected) | Copy a link to the document in the preview (All documents). |
 
-In the cards view, `J`, `K` and `X` do not work.
+These keys work the same in the table and in the cards view. With no preview open, `Enter` opens the first document;
+on a card that has focus (`Tab`), `Enter` opens that card.
 
 ## Inbox only
 

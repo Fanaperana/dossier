@@ -112,7 +112,7 @@ export function HomePage() {
               Pick folders or whole drives. Dossier looks for photos, scans, PDFs and Office files, and skips system, app and code folders.
             </Step>
             <Step n={2} done={facets.inbox > 0 || (progress?.done ?? 0) > 0} title="Let the local AI read them">
-              Windows OCR reads the text. Your local model ({'Ollama'}) names each file, finds the country, the holder and the dates. Nothing leaves this PC.
+              OCR reads the text. Your local model ({'Ollama'}) names each file, finds the country, the holder and the dates. Nothing leaves this PC.
             </Step>
             <Step n={3} done={false} title="Review the Inbox" action={<Button size="md" onClick={() => go({ name: 'inbox' })}><Inbox /> Inbox</Button>}>
               Add what you want to keep. Each file is copied into the vault, encrypted. Your originals are not moved or changed.

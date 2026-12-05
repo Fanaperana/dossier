@@ -140,7 +140,7 @@ protected test PDF is in `tmp/wave5-ui-checks.md` (W26) if you need it; it is no
 31. **palette.png** (06-search-and-ask.md, "The command palette with recent documents and commands")  
    Personal vault, Home. Press Ctrl K. Palette open with an empty input: "Recent documents", then the commands list. Light, 1280x800.
 32. **palette-search.png** (06-search-and-ask.md, "The command palette while searching for passport")  
-   Personal vault, Ctrl K, type `passport`. Shows "Ask Dossier: passport", the Documents group with both passports and "See all results for “passport”". Light, 1280x800.
+   Personal vault, Ctrl K, type `passport`. Shows the Documents group with both passports, "See all results for “passport”", then "Ask Dossier: passport". Light, 1280x800.
 33. **ask-empty.png** (06-search-and-ask.md, "Ask Dossier before the first question")  
    Personal vault, click Ask Dossier in the sidebar. The empty state "What do you need?" with the five example chips. Light, 1280x800.
 34. **ask-answer.png** (06-search-and-ask.md, "An answer about the passport expiry, with document cards")  

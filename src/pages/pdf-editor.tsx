@@ -5,7 +5,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PDFDocument } from 'pdf-lib';
 import { buildPdf, buildSubset, describeEdits, readFields, type BuildInput, type FieldInfo } from '@/components/pdf/build';
-import { DocPicker, SignaturePad } from '@/components/pdf/dialogs';
+import { DocPicker, RedactSaveDialog, SignaturePad } from '@/components/pdf/dialogs';
 import { fieldMarks, type FieldMark } from '@/components/pdf/fields';
 import { COLORS, displaySize, fontCss, uid, useHistory, type Annotation, type Asset, type EditorState, type FontFamily, type PageItem, type Rotation, type Tool } from '@/components/pdf/model';
 import { PageView } from '@/components/pdf/page-view';
@@ -16,7 +16,7 @@ import { Button, Kbd, Select, Tip } from '@/components/ui';
 import { api, fileUrl, type DocDetail, type DocSummary, type Version } from '@/lib/api';
 import { useApp, useLeaveGuard } from '@/lib/store';
 import { useToast } from '@/lib/toast';
-import { cn, message } from '@/lib/utils';
+import { cn, message, modKey } from '@/lib/utils';
 
 const TOOLS: { id: Tool; label: string; icon: typeof Type; key: string }[] = [
   { id: 'select', label: 'Select and move', icon: MousePointer2, key: 'V' },
@@ -85,6 +85,7 @@ export function PdfEditor({ id }: { id: string }) {
   const [signature, setSignature] = useState<string | null>(null);
   const [stamp, setStamp] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [redactAsk, setRedactAsk] = useState(false);
   /** The file is not a PDF (an image): saving creates a new PDF document. */
   const [asNew, setAsNew] = useState(false);
   const lastEdit = useRef<{ key: string; at: number } | null>(null);
@@ -292,9 +293,17 @@ export function PdfEditor({ id }: { id: string }) {
 
   /* Save, export, AI ---------------------------------------------------- */
 
-  /** True when the file was written. */
-  const saveNow = async (mode: 'version' | 'new' | 'export'): Promise<boolean> => {
+  /**
+   * True when the file was written. A plain Save with redactions first asks where the redacted
+   * file goes (`RedactSaveDialog`); `direct` skips that (leaving, auto-lock) and keeps the old
+   * file as a version; `purge` deletes the older versions after the save.
+   */
+  const saveNow = async (mode: 'version' | 'new' | 'export', opt: { direct?: boolean; purge?: boolean } = {}): Promise<boolean> => {
     if (!doc) return false;
+    if (mode === 'version' && !asNew && redactions && !opt.direct) {
+      setRedactAsk(true);
+      return false;
+    }
     let path: string | null = null;
     if (mode === 'export') {
       path = await saveDialog({ defaultPath: `${title}.pdf`, title: 'Export a decrypted copy', filters: [{ name: 'PDF', extensions: ['pdf'] }] });
@@ -314,8 +323,15 @@ export function PdfEditor({ id }: { id: string }) {
         if (asNew) go({ name: 'pdf', id: newId }, { force: true });
       } else {
         await api.saveVersion(id, bytes, describeEdits(initial.current, state, Object.keys(formChanges).length));
+        if (opt.purge) await api.apply({ op: 'delete_versions', doc_id: id });
         refresh();
-        toast('Saved. The previous file is kept under Versions.');
+        toast(
+          opt.purge
+            ? 'Saved. The older versions, with the unredacted file, are deleted.'
+            : redactions
+              ? 'Saved. The unredacted file is kept under Versions; Delete older versions in the document panel removes it.'
+              : 'Saved. The previous file is kept under Versions.',
+        );
         await load();
       }
       return true;
@@ -328,7 +344,9 @@ export function PdfEditor({ id }: { id: string }) {
   };
   // Leaving by any way (sidebar is hidden here, but the command palette, links, Lock and closing
   // the window all go through the app store) asks to save first.
-  useLeaveGuard(() => dirty, () => saveNow('version'));
+  // The guard saves without the redaction question: leaving or an auto-lock must not lose the
+  // edit, and the unredacted file stays a version, as the toast says.
+  useLeaveGuard(() => dirty, () => saveNow('version', { direct: true }));
 
   const openAi = async () => {
     // One person per form: the holder of the newest valid ID, and only that person's documents.
@@ -481,12 +499,12 @@ export function PdfEditor({ id }: { id: string }) {
           </Select>
         </div>
         <div className="ml-auto flex shrink-0 items-center gap-1">
-          <Tip label="Undo (Ctrl+Z)">
+          <Tip label={`Undo (${modKey}+Z)`}>
             <Button variant="ghost" size="icon" aria-label="Undo" disabled={!hist.canUndo} onClick={hist.undo}>
               <Undo2 />
             </Button>
           </Tip>
-          <Tip label="Redo (Ctrl+Y)">
+          <Tip label={`Redo (${modKey}+Y)`}>
             <Button variant="ghost" size="icon" aria-label="Redo" disabled={!hist.canRedo} onClick={hist.redo}>
               <Redo2 />
             </Button>
@@ -517,7 +535,7 @@ export function PdfEditor({ id }: { id: string }) {
             </Tip>
           )}
           <Button size="md" variant="primary" disabled={!!busy || loading || (!dirty && !asNew)} onClick={() => void saveNow('version')}>
-            {busy ? <LoaderCircle className="animate-spin" /> : <Save />} {asNew ? 'Save as PDF' : 'Save'} <Kbd className="border-white/30 bg-transparent text-current">Ctrl S</Kbd>
+            {busy ? <LoaderCircle className="animate-spin" /> : <Save />} {asNew ? 'Save as PDF' : 'Save'} <Kbd className="border-white/30 bg-transparent text-current">{modKey} S</Kbd>
           </Button>
         </div>
       </header>
@@ -631,6 +649,18 @@ export function PdfEditor({ id }: { id: string }) {
           redactions={redactions}
         />
       </div>
+      <RedactSaveDialog
+        open={redactAsk}
+        onClose={() => setRedactAsk(false)}
+        onNew={() => {
+          setRedactAsk(false);
+          void saveNow('new');
+        }}
+        onPurge={() => {
+          setRedactAsk(false);
+          void saveNow('version', { direct: true, purge: true });
+        }}
+      />
       <SignaturePad
         open={sigOpen}
         onClose={() => {

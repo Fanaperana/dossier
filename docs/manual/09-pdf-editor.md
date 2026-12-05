@@ -90,16 +90,23 @@ The same signature is used again until you leave the editor. It is not stored an
 1. Click **Redact** (or press `X`) and drag over the text or picture to hide.
 2. A red strip on the right warns: *N redactions. On save, pages with a redaction become images: the hidden text is
    removed for good, and the rest of that page can no longer be selected as text.*
-3. Click **Save**. The busy message says *Removing redacted content…*.
+3. Click **Save**. Because a normal save keeps the file you opened (without the redactions) under **Versions**, Dossier
+   asks first: **This document has redactions**, with two choices:
+   - **Save as new document (original untouched)**: the redacted copy becomes a new document named *… (edited)*. This
+     document stays as it is, unredacted.
+   - **Save and delete older versions**: the redacted file replaces this one and every earlier version of the document
+     is deleted, so the hidden text is gone from the vault. Message: *Saved. The older versions, with the unredacted
+     file, are deleted.*
+   - **Cancel** goes back to the editor.
+4. The busy message says *Removing redacted content…*.
 
 What was under the box is really gone from the saved file, not just covered.
 
 ![A redaction box with the warning strip](img/pdf-redact.png)
 <!-- shot: [Personal] Personal vault, W-2 in the PDF editor, press X and drag a box over the wages amount. The red warning strip at the top of the right panel shows "1 redaction. …". Do NOT save; Back → Discard after. Light, 1280x800. -->
 
-Warning: **Save** keeps the old, unredacted file under **Versions**, inside the vault. That is usually what you want
-(you keep the full original, encrypted). If the hidden text must not stay in the vault at all, click **Save as new**
-instead, then delete the original document. Copies you exported before are not changed either: delete them.
+Warning: Backups made before, and copies you exported before, still hold the unredacted file. Delete them if the
+hidden text must be gone everywhere.
 
 ## Pages
 
@@ -194,4 +201,6 @@ The **Versions** tab lists earlier files of this document: the note (what change
 The text under the title says where you were going: *Save them before you leave this screen?*,
 *Save them before the vault locks?* or *Save them before Dossier closes?*
 
-Warning: Auto-lock does not ask. Save before you leave the PC.
+Before the vault locks itself, Dossier warns and saves your edits as a version if you do nothing (see
+[chapter 2](02-lock-unlock-and-recovery.md#unsaved-changes)). Leaving, Lock and the auto-lock save do not show the
+redaction choice below: they save as a version and keep the unredacted file under **Versions**.

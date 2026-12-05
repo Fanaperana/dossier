@@ -7,7 +7,7 @@ import { api, type AiConfig, type AiStatus, type AppSettings, type AuditEntry } 
 import { useApp } from '@/lib/store';
 import { setTheme, storedTheme, type Theme } from '@/lib/theme';
 import { useToast } from '@/lib/toast';
-import { bytes, cn, day, message, relative } from '@/lib/utils';
+import { bytes, cn, day, message, modKey, platform, relative } from '@/lib/utils';
 
 function Card({ title, description, children }: { title: string; description?: ReactNode; children: ReactNode }) {
   return (
@@ -62,6 +62,11 @@ export function SettingsPage() {
   const [pwBusy, setPwBusy] = useState(false);
   const [rotate, setRotate] = useState(false);
   const [newKey, setNewKey] = useState<string | null>(null);
+  const [askClose, setAskClose] = useState(false);
+  const closeNewKey = () => {
+    setAskClose(false);
+    setNewKey(null);
+  };
 
   const check = async () => {
     setChecking(true);
@@ -124,7 +129,7 @@ export function SettingsPage() {
             </Field>
             {(
               [
-                ['vision_model', 'Vision model', 'Reads photos and scans directly, including Thai and other scripts that Windows OCR misses.', status?.vision_ready],
+                ['vision_model', 'Vision model', 'Reads photos and scans directly, including Thai and other scripts that OCR misses.', status?.vision_ready],
                 ['text_model', 'Text model', 'Used when there is no page image (Office files) or no vision model.', status?.text_ready],
                 ['embed_model', 'Search model', 'Lets search find documents by meaning, not only by words.', status?.embed_ready],
               ] as const
@@ -170,17 +175,24 @@ export function SettingsPage() {
               label="Auto file"
             />
           </Row>
-          <div className="text-[12px] text-faint">To find things for you, use Ask Dossier (sidebar, or Ctrl K and type a question).</div>
+          <div className="text-[12px] text-faint">To find things for you, use Ask Dossier (sidebar, or {modKey} K and type a question).</div>
         </Card>
 
-        <Card title="Text recognition (OCR)" description="Windows reads the text in photos and scans. It uses the OCR languages installed in Windows.">
+        <Card
+          title="Text recognition (OCR)"
+          description={
+            platform === 'windows'
+              ? 'Windows reads the text in photos and scans. It uses the OCR languages installed in Windows.'
+              : 'Dossier reads the text in photos and scans with its built-in OCR (Tesseract). These languages come with it.'
+          }
+        >
           <div className="flex flex-wrap gap-1.5">
             {meta.ocr_languages.map((l) => (
               <Pill key={l} tone="blue">{l}</Pill>
             ))}
             {!meta.ocr_languages.length && <span className="text-[12.5px] text-red">No OCR language is installed.</span>}
           </div>
-          {!hasThai && (
+          {!hasThai && platform === 'windows' && (
             <div className="text-[12.5px] text-muted-foreground">
               To read Thai (or another script) with OCR too, add the language in Windows Settings → Time &amp; language → Language, or run in an admin PowerShell:
               <code className="mt-1 block rounded bg-code px-2 py-1 font-mono text-[11.5px]">Add-WindowsCapability -Online -Name "Language.OCR~~~th-TH~0.0.1.0"</code>
@@ -246,16 +258,35 @@ export function SettingsPage() {
                 </p>
               )}
             </form>
-            <Dialog open={!!newKey} onOpenChange={() => {}} title="Your new recovery key" description="The data key was replaced. Your old recovery key no longer works: this one is shown only now." width={440}>
+            <Dialog
+              open={!!newKey}
+              // Esc, × and a click outside ask first: the key is shown only now.
+              onOpenChange={(o) => !o && setAskClose(true)}
+              title="Your new recovery key"
+              description="The data key was replaced. Your old recovery key no longer works: this one is shown only now. Close only after you saved it."
+              width={440}
+            >
               {newKey && (
                 <div className="space-y-3">
                   <RecoveryKeyBox value={newKey} />
                   <p className="text-[12px] text-muted-foreground">Backups made before today still open with the old passphrase and old recovery key: make a new backup and delete the old ones.</p>
-                  <div className="flex justify-end">
-                    <Button variant="primary" onClick={() => setNewKey(null)}>
-                      I wrote it down
-                    </Button>
-                  </div>
+                  {askClose ? (
+                    <div role="alert" className="flex flex-wrap items-center gap-2 rounded-md bg-amber-soft px-3 py-2 text-[12.5px]">
+                      <span className="min-w-0 flex-1">Did you save the new recovery key?</span>
+                      <Button size="sm" onClick={() => setAskClose(false)}>
+                        Go back
+                      </Button>
+                      <Button size="sm" variant="primary" onClick={closeNewKey}>
+                        Yes, close
+                      </Button>
+                    </div>
+                  ) : (
+                    <div className="flex justify-end">
+                      <Button variant="primary" onClick={closeNewKey}>
+                        I wrote it down
+                      </Button>
+                    </div>
+                  )}
                 </div>
               )}
             </Dialog>

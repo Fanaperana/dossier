@@ -133,7 +133,7 @@ fn tools(scope: &Scope) -> Vec<Value> {
     let mut t = vec![
         json!({ "name": "search_documents", "description": "Search the documents you may see. Plain words or phrases like 'proof of address'. Returns facts, not file contents.",
             "inputSchema": { "type": "object", "properties": { "query": { "type": "string" }, "doc_type": { "type": "string" }, "tag": { "type": "string" }, "limit": { "type": "integer" } } } }),
-        json!({ "name": "get_document", "description": "The facts of one document: type, country, holder, number, dates, tags, summary and extra fields.",
+        json!({ "name": "get_document", "description": "The facts of one document: type, country, holder, number, dates and tags (with file access also the summary, notes and extra fields).",
             "inputSchema": { "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] } }),
         json!({ "name": "list_expiring", "description": "Documents that expire within the given number of days (default 90), and ones already expired.",
             "inputSchema": { "type": "object", "properties": { "days": { "type": "integer" } } } }),
@@ -219,11 +219,12 @@ fn call(vault: &Vault, scope: &Scope, actor: &Actor, name: &str, a: &Value) -> R
             let mut v = brief(&d.doc);
             v["issuer"] = json!(d.doc.issuer);
             if scope.read_files {
-                // The summary is written from the document text.
+                // The summary is written from the document text; notes and extra properties are free
+                // text the user wrote. A facts-only token sees type, dates, holder, number and tags.
                 v["summary"] = json!(d.summary);
+                v["notes"] = json!(d.notes);
+                v["fields"] = json!(d.fields);
             }
-            v["notes"] = json!(d.notes);
-            v["fields"] = json!(d.fields);
             v["file"] = json!({ "name": d.doc.file_name, "mime": d.doc.mime, "pages": d.doc.pages, "bytes": d.doc.size });
             Ok(text(v))
         }

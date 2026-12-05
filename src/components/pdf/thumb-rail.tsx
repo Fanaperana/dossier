@@ -1,7 +1,7 @@
 import { Copy, FilePlus2, FileOutput, Files, RotateCcw, RotateCw, Scissors, SquarePlus, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Button, Tip } from '@/components/ui';
-import { cn } from '@/lib/utils';
+import { cn, modKey } from '@/lib/utils';
 import { displaySize, type PageItem } from './model';
 
 const THUMB_W = 112;
@@ -141,7 +141,7 @@ export function ThumbRail(p: RailProps) {
         {dropAt === p.pages.length && dragFrom !== null && <div className="h-0.5 rounded bg-signal" />}
       </div>
       <div className="border-t border-border px-2 py-1.5 text-[11px] text-faint">
-        {p.pages.length} pages{sel > 1 ? ` · ${sel} selected` : ''} · Shift/Ctrl to select several, drag to reorder
+        {p.pages.length} pages{sel > 1 ? ` · ${sel} selected` : ''} · Shift/{modKey} to select several, drag to reorder
       </div>
     </aside>
   );

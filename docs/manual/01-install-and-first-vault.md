@@ -75,10 +75,12 @@ The recovery key looks like `AB12-CD34-EF56-GH78-JK90-MN12-PQ34-RS56` (eight gro
 
 If you click **Copy**, the button says **Copied** and a note appears under it:
 *Copied. Windows may keep it in clipboard history (Win+V) and, if clipboard sync is on, in the cloud. Dossier clears
-the clipboard in 60 s if it still holds it; paste it now.*
+the clipboard in 60 s if it still holds it; paste it now.* On a Mac the middle sentence says *macOS may pass what you
+copy to your other Apple devices (Universal Clipboard), and a clipboard manager may keep it.*; on Linux *A clipboard
+manager, if you use one, may keep what you copy.*
 
 Warning: Paper is the safest place for the recovery key. Clipboard history and cloud clipboard can keep a copy.
-**Print** sends the key to your printer, and Windows can keep a copy in the print queue until the page prints.
+**Print** sends the key to your printer, and the system can keep a copy in the print queue until the page prints.
 
 Warning: Without your passphrase or your recovery key, nobody can open the vault. Not even you, and not the
 makers of Dossier.

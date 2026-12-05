@@ -174,7 +174,7 @@ export function SourcesPage() {
           <ul className="list-disc space-y-1 pl-5">
             <li>Looks at photos (JPG, PNG, HEIC, TIFF, WebP), PDFs and Office files (DOCX, XLSX). Icons under 25 KB and files over 80 MB are skipped.</li>
             <li>Skips system, program, app-data, code, game and cache folders, and hidden folders.</li>
-            <li>Reads text with Windows OCR, then asks the local AI what each file is. Photos with almost no text are skipped without AI.</li>
+            <li>Reads text with OCR, then asks the local AI what each file is. Photos with almost no text are skipped without AI.</li>
             <li>Only reads. It never moves, renames or deletes your files. A copy goes into the vault only when you add it.</li>
             <li>A second sweep reads only new or changed files.</li>
           </ul>

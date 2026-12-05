@@ -6,7 +6,7 @@ import { RecoveryKeyBox } from '@/components/secret';
 import { Button, Field, Input } from '@/components/ui';
 import { api, type VaultInfo, type Workspace } from '@/lib/api';
 import { useToast } from '@/lib/toast';
-import { cn, message, relative, shortPath } from '@/lib/utils';
+import { cn, joinPath, message, relative, shortPath } from '@/lib/utils';
 
 function Shell({ children }: { children: ReactNode }) {
   return (
@@ -33,7 +33,9 @@ function strength(p: string) {
   return Math.max(0, score);
 }
 
-export function LockScreen({ onUnlocked }: { onUnlocked(info: VaultInfo): void }) {
+/** `switching`: opened from "Switch or create vault…": always list the vaults, with the open,
+ *  create and restore choices, instead of only the last vault's passphrase box. */
+export function LockScreen({ onUnlocked, switching = false }: { onUnlocked(info: VaultInfo): void; switching?: boolean }) {
   const [workspaces, setWorkspaces] = useState<Workspace[] | null>(null);
   const [mode, setMode] = useState<'unlock' | 'create' | 'restore'>('unlock');
   const [chosen, setChosen] = useState<Workspace | null>(null);
@@ -65,12 +67,12 @@ export function LockScreen({ onUnlocked }: { onUnlocked(info: VaultInfo): void }
   if (mode === 'create') return <CreateVault canGoBack={workspaces.some((w) => w.exists)} onBack={() => setMode('unlock')} onUnlocked={onUnlocked} onRestore={() => setMode('restore')} />;
   return (
     <Shell>
-      <Unlock workspaces={workspaces.filter((w) => w.exists)} chosen={chosen} onChoose={setChosen} onUnlocked={onUnlocked} onCreate={() => setMode('create')} onRestore={() => setMode('restore')} onReload={load} />
+      <Unlock workspaces={workspaces.filter((w) => w.exists)} switching={switching} chosen={chosen} onChoose={setChosen} onUnlocked={onUnlocked} onCreate={() => setMode('create')} onRestore={() => setMode('restore')} onReload={load} />
     </Shell>
   );
 }
 
-function Unlock({ workspaces, chosen, onChoose, onUnlocked, onCreate, onRestore, onReload }: { workspaces: Workspace[]; chosen: Workspace | null; onChoose(w: Workspace): void; onUnlocked(i: VaultInfo): void; onCreate(): void; onRestore(): void; onReload(): void }) {
+function Unlock({ workspaces, switching, chosen, onChoose, onUnlocked, onCreate, onRestore, onReload }: { workspaces: Workspace[]; switching: boolean; chosen: Workspace | null; onChoose(w: Workspace): void; onUnlocked(i: VaultInfo): void; onCreate(): void; onRestore(): void; onReload(): void }) {
   const [secret, setSecret] = useState('');
   const [recovery, setRecovery] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -108,7 +110,8 @@ function Unlock({ workspaces, chosen, onChoose, onUnlocked, onCreate, onRestore,
   const newest = newestOfSameName(workspaces);
   return (
     <form onSubmit={submit} className="space-y-4">
-      {workspaces.length > 1 ? (
+      {switching && <div className="text-[12.5px] text-muted-foreground">Choose a vault and unlock it, or open, create or restore another one below.</div>}
+      {workspaces.length > 1 || switching ? (
         <div className="space-y-1">
           {workspaces.map((w) => (
             <button
@@ -323,7 +326,7 @@ function CreateVault({ canGoBack, onBack, onUnlocked, onRestore }: { canGoBack: 
               onClick={async () => {
                 const p = await open({ directory: true, title: 'Choose where the vault lives' });
                 if (typeof p === 'string') {
-                  setPath(`${p.replace(/[\\/]+$/, '')}\\${name || 'Dossier'}`);
+                  setPath(joinPath(p, name || 'Dossier'));
                   setPathTouched(true);
                 }
               }}

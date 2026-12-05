@@ -1,4 +1,4 @@
-import { History, Link2, NotebookText, RotateCcw } from 'lucide-react';
+import { History, Link2, NotebookText, RotateCcw, Trash2 } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { api, versionUrl, type Related, type Version } from '@/lib/api';
 import { GROUP_TONE, iconByName } from '@/lib/meta';
@@ -103,6 +103,9 @@ export function VersionList({ id, onCount }: { id: string; onCount?(n: number): 
   const { version, refresh } = useApp();
   const toast = useToast();
   const [rows, setRows] = useState<Version[]>([]);
+  // Restoring swaps the current file for this version: ask first, inline, like other destructive actions.
+  const [confirm, setConfirm] = useState<number | 'all' | null>(null);
+  useEffect(() => setConfirm(null), [id]);
   useEffect(() => {
     void api.versions(id).then((v) => {
       setRows(v);
@@ -120,22 +123,65 @@ export function VersionList({ id, onCount }: { id: string; onCount?(n: number): 
           <a href={versionUrl(id, v.id)} download className={cn('rounded px-1.5 text-[12px] text-muted-foreground hover:bg-hover')}>
             Open
           </a>
+          {confirm === v.id ? (
+            <>
+              <span className="text-[12px] text-muted-foreground">Replace the current file?</span>
+              <Button
+                size="sm"
+                variant="primary"
+                onClick={async () => {
+                  setConfirm(null);
+                  try {
+                    await api.apply({ op: 'restore_version', doc_id: id, version: v.id });
+                    toast('Restored. The file you had is now a version.');
+                    refresh();
+                  } catch (e) {
+                    toast(message(e), 'error');
+                  }
+                }}
+              >
+                Restore
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => setConfirm(null)}>
+                Cancel
+              </Button>
+            </>
+          ) : (
+            <Button size="sm" onClick={() => setConfirm(v.id)}>
+              <RotateCcw className="size-3.5" /> Restore
+            </Button>
+          )}
+        </div>
+      ))}
+      {/* After a redaction the versions still hold the unredacted file: this removes them for good. */}
+      {confirm === 'all' ? (
+        <div className="mt-2 flex flex-wrap items-center gap-2 rounded-md bg-red-soft px-3 py-2 text-[12.5px]">
+          <span className="min-w-0 flex-1">Delete every earlier version? They cannot be restored.</span>
           <Button
+            variant="danger"
             size="sm"
             onClick={async () => {
+              setConfirm(null);
               try {
-                await api.apply({ op: 'restore_version', doc_id: id, version: v.id });
-                toast('Restored. The file you had is now a version.');
+                await api.apply({ op: 'delete_versions', doc_id: id });
+                toast('Older versions deleted.');
                 refresh();
               } catch (e) {
                 toast(message(e), 'error');
               }
             }}
           >
-            <RotateCcw className="size-3.5" /> Restore
+            Delete
+          </Button>
+          <Button variant="ghost" size="sm" onClick={() => setConfirm(null)}>
+            Keep
           </Button>
         </div>
-      ))}
+      ) : (
+        <Button variant="danger" size="sm" className="mt-2" onClick={() => setConfirm('all')}>
+          <Trash2 className="size-3.5" /> Delete older versions
+        </Button>
+      )}
     </div>
   );
 }

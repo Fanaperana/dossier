@@ -1,4 +1,4 @@
-import { ArrowUp, ChevronRight, FilePlus2, LoaderCircle, NotebookText, Sparkles } from 'lucide-react';
+import { ArrowUp, ChevronRight, FilePlus2, LoaderCircle, NotebookText, Sparkles, TriangleAlert } from 'lucide-react';
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { DocHover, PageHover } from '@/components/hover-preview';
 import { Button, Pill, toneText } from '@/components/ui';
@@ -44,6 +44,13 @@ export function MiniMarkdown({ text }: { text: string }) {
       {lines.map((l, i) => {
         const t = l.trim();
         if (!t) return null;
+        if (t.startsWith('>'))
+          return (
+            <div key={i} role="note" className="flex gap-2 rounded-md border border-amber/40 bg-amber-soft px-2.5 py-1.5 text-[13px]">
+              <TriangleAlert className="mt-0.5 size-3.5 shrink-0 text-amber" />
+              <span>{inline(t.replace(/^>\s?/, ''))}</span>
+            </div>
+          );
         if (/^#{1,4}\s/.test(t)) return <div key={i} className="pt-1 font-heading text-[13.5px] font-bold">{inline(t.replace(/^#+\s/, ''))}</div>;
         if (/^[-*]\s/.test(t) || /^\d+\.\s/.test(t))
           return (
@@ -69,13 +76,14 @@ export function AskPage({ initial }: { initial?: string }) {
 
   const ask = async (question: string) => {
     if (!question.trim() || busy) return;
-    setQ('');
     setBusy(true);
     setTurns((t) => [...t, { q: question }]);
     const start = performance.now();
     try {
       const a = await api.ask(question);
       setTurns((t) => t.map((x, i) => (i === t.length - 1 ? { ...x, a, ms: performance.now() - start } : x)));
+      // Clear the box only when the answer came back; on an error the question stays to retry.
+      setQ((cur) => (cur === question ? '' : cur));
     } catch (e) {
       setTurns((t) => t.map((x, i) => (i === t.length - 1 ? { ...x, error: message(e) } : x)));
     } finally {

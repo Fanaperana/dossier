@@ -2,7 +2,7 @@ import { open, save } from '@tauri-apps/plugin-dialog';
 import { ArchiveRestore, CircleAlert, FileArchive, FolderOpen, LoaderCircle, ShieldCheck } from 'lucide-react';
 import { useState } from 'react';
 import { api, type BackupManifest, type Workspace } from '@/lib/api';
-import { bytes, day, message, plural, relative } from '@/lib/utils';
+import { bytes, day, joinPath, message, plural, relative } from '@/lib/utils';
 import { Button, Field, Input } from './ui';
 
 export function backupFileName(vault: string) {
@@ -112,7 +112,7 @@ export function RestoreBackup({ onRestored, onCancel }: { onRestored(w: Workspac
                 aria-label="Choose folder"
                 onClick={async () => {
                   const p = await open({ directory: true, title: 'Where should the vault live?' });
-                  if (typeof p === 'string') setDest(`${p.replace(/[\\/]+$/, '')}\\${info.vault_name}`);
+                  if (typeof p === 'string') setDest(joinPath(p, info.vault_name));
                 }}
               >
                 <FolderOpen />

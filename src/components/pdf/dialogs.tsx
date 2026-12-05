@@ -184,3 +184,35 @@ export function DocPicker({
     </Dialog>
   );
 }
+
+/**
+ * Save with redactions. A plain save keeps the old file as a version, and that version still
+ * holds what the redaction hides: say so and let the user choose where the redacted file goes.
+ */
+export function RedactSaveDialog({ open, onClose, onNew, onPurge }: { open: boolean; onClose(): void; onNew(): void; onPurge(): void }) {
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(v) => !v && onClose()}
+      title="This document has redactions"
+      description="A normal save keeps the file you opened, without the redactions, under Versions, where it can be restored or opened. Choose how to save:"
+      width={460}
+    >
+      <div className="space-y-2">
+        <button onClick={onNew} className="w-full rounded-lg border border-border p-3 text-left hover:bg-hover">
+          <div className="text-[13px] font-medium">Save as new document (original untouched)</div>
+          <div className="text-[12px] text-muted-foreground">The redacted copy becomes a new document. This one stays as it is, unredacted.</div>
+        </button>
+        <button onClick={onPurge} className="w-full rounded-lg border border-red/40 p-3 text-left hover:bg-red-soft">
+          <div className="text-[13px] font-medium text-red">Save and delete older versions</div>
+          <div className="text-[12px] text-muted-foreground">
+            The redacted file replaces this one and every earlier version is deleted, so the hidden text is gone from the vault. Backups made before still hold it.
+          </div>
+        </button>
+      </div>
+      <div className="mt-3 flex justify-end">
+        <Button onClick={onClose}>Cancel</Button>
+      </div>
+    </Dialog>
+  );
+}
