@@ -45,12 +45,23 @@ with the shortest counter-example printed step by step (`cargo test -p dossier-m
 | Model | Threads / events | States | Result |
 | --- | --- | --- | --- |
 | Session, original code | unlock, Lock button, auto-lock timer, decrypted-file request, MCP request | 1,621 explored until the first violation | **fails** S2: auto-lock reads the idle time, the user unlocks, auto-lock locks the fresh vault (7 steps). Without the auto-lock thread it fails S1/S3: Lock during Unlock shows Unlocked with no vault behind it |
-| Session, fixed (`transition` mutex; `last_activity` set before the session is visible) | same | 2,293 (depth 16) | S1, S2, S3 hold in every state |
+| Session, fixed (`transition` mutex; `last_activity` set before the session is visible; lock hands the teardown to a thread, unlock waits for it; vault lease) | unlock ×2, Lock, auto-lock, teardown thread, file request, MCP request | 5,925 (depth 28) | S1, S2, S3, S4 hold in every state |
+| Session, fixed but unlock does not wait for the old teardown | same | first violation | **fails** S4: a second worker starts and the old teardown removes the new lease |
 | Restore, original | restore steps, power cut at any step, retry | first violation in 2 steps | **fails** B1: a crash right after creating the target leaves a half vault |
 | Restore, fixed (stage in `<dest>.restoring`, verify, one rename) | same | 52 | B1, B2 hold in every state |
 
 The same two models are in TLA+ (`formal/tla/Session.tla`, `Restore.tla`, with `.cfg` files). TLC was
 **not** run here: downloading and running the TLA+ tools jar was not permitted in this environment.
+
+### Model-to-code conformance (smoke test)
+
+`src-tauri/src/lib.rs` `tests::lock_unlock_and_auto_lock_race_safely` runs the real unlock, Lock and
+auto-lock code from three threads on one vault (12 unlocks, about 20 locks and 1-4 auto-locks per run),
+while a checker holding `transition` asserts S1 (session and MCP handle set together) and the in-use marker
+part of S4, and the end state is checked (locked, teardowns joined, marker removed). Passed 5 of 5 runs.
+It samples real timing, so it is evidence, not proof: a mutation that removes `wait_retired()` from unlock
+was not caught (the race window is a few milliseconds). That case is covered by the model, which fails S4
+without the wait.
 
 ## 3. Property tests (proptest, the real code)
 

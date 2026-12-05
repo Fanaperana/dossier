@@ -152,7 +152,7 @@ dialogs, print and OS drag-drop; for each, the command behind the dialog was run
 
 - 12 Kani bounded proofs, all passing, of the pure rules in `crates/pure`, which the core calls: restore paths
   never leave the vault, recovery keys, dates, links, tags, expiry status, token scopes, loopback-only AI.
-- Exhaustive model checking of the lock/unlock/auto-lock lifecycle (2,293 states) and of restore under power
+- Exhaustive model checking of the lock/unlock/auto-lock lifecycle with the background teardown and the in-use lease (5,925 states) and of restore under power
   loss (52 states). Each model's pre-fix version must fail, and it does.
 - Property tests on the real crypto, storage, backup and MCP server.
 - The same two models in TLA+ (`formal/tla`).

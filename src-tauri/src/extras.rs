@@ -131,6 +131,7 @@ pub async fn write_export(st: State<'_, AppState>, request: Request<'_>) -> Res<
     let bytes = raw_body(&request)?;
     let path = header(&request, "x-path").ok_or("missing path")?;
     blocking(move || {
+        dossier_core::vault::check_user_path(Path::new(&path))?;
         std::fs::write(Path::new(&path), &bytes)?;
         dossier_core::change::audit(&*v.conn()?, &Actor::User, "export.page", Some(&path), None)
     })

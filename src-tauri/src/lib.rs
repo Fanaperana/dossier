@@ -75,6 +75,19 @@ impl AppState {
         self.lock_inner();
     }
 
+    /// The auto-lock decision: lock when unlocked and idle for longer than `limit`. Decided and
+    /// done under `transition`, so an unlock cannot slip in between. Returns whether it locked.
+    fn auto_lock_tick(&self, limit: Duration) -> bool {
+        let Ok(_t) = self.transition.lock() else { return false };
+        let unlocked = self.session.read().map(|s| s.is_some()).unwrap_or(false);
+        let idle = self.last_activity.lock().map(|t| t.elapsed()).unwrap_or_default();
+        let lock = unlocked && idle > limit;
+        if lock {
+            self.lock_inner();
+        }
+        lock
+    }
+
     /// Lock without taking `transition` (the caller holds it): MCP handle first, then the
     /// session; the worker and AI calls are told to stop, and the teardown runs off this thread.
     fn lock_inner(&self) {
@@ -82,6 +95,8 @@ impl AppState {
             *m = None;
         }
         let old = self.session.write().ok().and_then(|mut s| s.take());
+        // PDF passwords typed this session live only in memory and go with the session.
+        dossier_core::locked_pdf::forget_all();
         if let Some(s) = old {
             s.cancel.store(true, Ordering::SeqCst);
             s.jobs.signal_stop();
@@ -121,6 +136,22 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> dossier_core::Result<T>
 }
 
 fn open_session(app: &AppHandle, st: &AppState, vault: Vault) -> Res<VaultInfo> {
+    let handle = app.clone();
+    open_session_with(
+        st,
+        vault,
+        Arc::new(move |ev: Event| {
+            let _ = match &ev {
+                Event::Progress(p) => handle.emit("jobs", p),
+                Event::Changed { what } => handle.emit("changed", what),
+            };
+        }),
+    )
+}
+
+/// The unlock path without a window: `events` receives the worker's events. Tests use it to run
+/// the real lock/unlock code from many threads (`tests::lock_unlock_and_auto_lock_race_safely`).
+fn open_session_with(st: &AppState, vault: Vault, events: Arc<dyn Fn(Event) + Send + Sync>) -> Res<VaultInfo> {
     let _t = st.transition.lock().map_err(e)?;
     st.lock_inner();
     st.wait_retired();
@@ -132,16 +163,7 @@ fn open_session(app: &AppHandle, st: &AppState, vault: Vault) -> Res<VaultInfo> 
     // Mark the vault folder as in use before the worker can write to it.
     let lease = dossier_core::lease::Guard::acquire(vault.dir()).ok();
     let cancel = Arc::new(AtomicBool::new(false));
-    let handle = app.clone();
-    let jobs = Jobs::start(
-        vault.clone(),
-        Arc::new(move |ev: Event| {
-            let _ = match &ev {
-                Event::Progress(p) => handle.emit("jobs", p),
-                Event::Changed { what } => handle.emit("changed", what),
-            };
-        }),
-    );
+    let jobs = Jobs::start(vault.clone(), events);
     let info = vault.info().map_err(e)?;
     if let Ok(mut c) = CANCEL.lock() {
         *c = Some(cancel.clone());
@@ -630,17 +652,7 @@ fn start_auto_lock(app: AppHandle) {
             }
             // Decide and lock under `transition`, so an unlock cannot slip in between. The
             // worker is joined after "locked" is sent, on the teardown thread.
-            let locked_now = {
-                let Ok(_t) = st.transition.lock() else { continue };
-                let unlocked = st.session.read().map(|s| s.is_some()).unwrap_or(false);
-                let idle = st.last_activity.lock().map(|t| t.elapsed()).unwrap_or_default();
-                let lock = unlocked && idle > Duration::from_secs(u64::from(minutes) * 60);
-                if lock {
-                    st.lock_inner();
-                }
-                lock
-            };
-            if locked_now {
+            if st.auto_lock_tick(Duration::from_secs(u64::from(minutes) * 60)) {
                 let _ = app.emit("locked", ());
             }
         }
@@ -777,5 +789,80 @@ mod tests {
         *st.last_activity.lock().unwrap() = old;
         let _ = st.vault();
         assert_eq!(*st.last_activity.lock().unwrap(), old, "a command refreshed last_activity");
+    }
+
+    /// Conformance check of the model in `formal/models/src/session.rs` against the real code:
+    /// unlock, Lock and the auto-lock decision run from three threads on one vault for many
+    /// rounds, while a checker, holding `transition` (so no transition is half done), asserts
+    /// S1 (session and MCP handle are set together) and S4 (an unlocked vault has its in-use
+    /// marker: an old teardown never removes the new session's lease). At the end the vault is
+    /// locked, every teardown has finished and the marker is gone. Limits: it samples real
+    /// timing, so it is a smoke test, not a proof; removing `wait_retired()` from the unlock path
+    /// was NOT caught by it (the window is a few milliseconds). S4 rests on the model check.
+    #[test]
+    fn lock_unlock_and_auto_lock_race_safely() {
+        use std::sync::atomic::AtomicUsize;
+        let root = std::env::temp_dir().join(format!("dossier-race-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dir = root.join("vault");
+        let pass = "orange river quiet lamp";
+        drop(Vault::create(&dir, "Race", pass).expect("create"));
+        let st = Arc::new(state(&root.join("config")));
+        let marker = dir.join(dossier_core::lease::FILE_NAME);
+        let done = Arc::new(AtomicBool::new(false));
+        let (unlocks, locks, auto_locks, checks) = (AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0));
+        let quiet: dossier_core::jobs::Notify = Arc::new(|_| {});
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                for _ in 0..12 {
+                    let v = Vault::unlock(&dir, pass).expect("unlock");
+                    open_session_with(&st, v, quiet.clone()).expect("open session");
+                    unlocks.fetch_add(1, Ordering::SeqCst);
+                }
+                done.store(true, Ordering::SeqCst);
+            });
+            s.spawn(|| {
+                while !done.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(if locks.load(Ordering::SeqCst) % 2 == 0 { 37 } else { 400 }));
+                    st.lock();
+                    locks.fetch_add(1, Ordering::SeqCst);
+                }
+            });
+            s.spawn(|| {
+                while !done.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(23));
+                    // Pretend the user has been away, so the tick really decides to lock.
+                    if let Ok(mut t) = st.last_activity.lock() {
+                        *t = Instant::now() - Duration::from_secs(3600);
+                    }
+                    if st.auto_lock_tick(Duration::from_secs(60)) {
+                        auto_locks.fetch_add(1, Ordering::SeqCst);
+                    }
+                }
+            });
+            s.spawn(|| {
+                while !done.load(Ordering::SeqCst) {
+                    {
+                        let _t = st.transition.lock().unwrap();
+                        let session = st.session.read().unwrap().is_some();
+                        let mcp = st.mcp.read().unwrap().is_some();
+                        assert_eq!(session, mcp, "S1: session and MCP handle out of step");
+                        if session {
+                            assert!(marker.exists(), "S4: an unlocked vault lost its in-use marker");
+                        }
+                    }
+                    checks.fetch_add(1, Ordering::SeqCst);
+                    std::thread::sleep(Duration::from_millis(3));
+                }
+            });
+        });
+        st.lock();
+        st.wait_retired();
+        assert!(st.session.read().unwrap().is_none() && st.mcp.read().unwrap().is_none());
+        assert!(!marker.exists(), "the in-use marker outlived the lock");
+        let (u, l, a, c) = (unlocks.into_inner(), locks.into_inner(), auto_locks.into_inner(), checks.into_inner());
+        println!("unlocks {u}, locks {l}, auto-locks {a}, checks {c}");
+        assert!(u == 12 && l > 0 && a > 0 && c > 50, "the race did not exercise every path");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
