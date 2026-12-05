@@ -9,6 +9,7 @@ import { daysUntil, relative, untilText } from '@/lib/utils';
 import './editor.css';
 
 export type LinkKind = 'file' | 'page';
+export { docDetails, pageDetails } from './link-details';
 
 /** `[[file:<id>|<label>]]` or `[[page:<id>|<label>]]`, anywhere in text. */
 export const LINK_RE = /\[\[(file|page):([^|\]\s]+)(?:\|([^\]\n]*))?\]\]/g;

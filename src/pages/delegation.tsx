@@ -36,6 +36,9 @@ export function DelegationPage() {
   const [log, setLog] = useState<AuditEntry[]>([]);
   const [creating, setCreating] = useState(false);
   const [secret, setSecret] = useState<{ name: string; token: string } | null>(null);
+  /** The token whose Revoke was clicked once: it asks "Revoke for good?" before it acts. */
+  const [revoking, setRevoking] = useState<string | null>(null);
+  const toast = useToast();
 
   const load = () => {
     void api.tokens().then(setTokens);
@@ -98,16 +101,32 @@ export function DelegationPage() {
                     <div className="mt-1">{scopeView(t.scope)}</div>
                   </div>
                   <span className="text-[12px] text-faint">{t.last_used ? `used ${relative(t.last_used)}` : 'never used'}</span>
-                  {!t.revoked && (
-                    <Button
-                      variant="danger"
-                      onClick={async () => {
-                        await api.apply({ op: 'revoke_token', id: t.id });
-                        load();
-                      }}
-                    >
+                  {!t.revoked && revoking !== t.id && (
+                    <Button variant="danger" onClick={() => setRevoking(t.id)}>
                       Revoke
                     </Button>
+                  )}
+                  {!t.revoked && revoking === t.id && (
+                    <span className="flex items-center gap-1.5">
+                      <span className="text-[12px] font-medium text-red">Revoke for good?</span>
+                      <Button autoFocus onClick={() => setRevoking(null)}>
+                        Keep
+                      </Button>
+                      <Button
+                        variant="danger"
+                        onClick={async () => {
+                          try {
+                            await api.apply({ op: 'revoke_token', id: t.id });
+                          } catch (e) {
+                            toast(message(e), 'error');
+                          }
+                          setRevoking(null);
+                          load();
+                        }}
+                      >
+                        Revoke
+                      </Button>
+                    </span>
                   )}
                 </div>
               ))}

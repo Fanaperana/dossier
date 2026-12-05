@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState, type PointerEvent as RPointerEvent } from 'react';
 import { cn } from '@/lib/utils';
-import { HIGHLIGHT, annotBounds, displaySize, rotVec, toPage, todayText, uid, uprightFor, type Annotation, type Asset, type PageItem, type Tool } from './model';
+import type { FieldMark } from './fields';
+import { HIGHLIGHT, annotBounds, displaySize, rotVec, scaleInk, toPage, todayText, uid, uprightFor, type Annotation, type Asset, type PageItem, type Tool } from './model';
 
 export interface PageViewProps {
   item: PageItem;
   index: number;
   zoom: number;
   annots: Annotation[];
+  /** Changed form values on this page, drawn where the saved file draws them. */
+  marks: FieldMark[];
   tool: Tool;
   color: string;
   fontSize: number;
@@ -134,6 +137,10 @@ export function PageView(p: PageViewProps) {
     } else if (d.kind === 'resize') {
       const [lx, ly] = rotVec([pt[0] - d.start[0], pt[1] - d.start[1]], -d.orig.rot);
       const o = d.orig;
+      if (o.kind === 'ink') {
+        p.onLive(scaleInk(o, Math.max(4, o.w + lx), Math.max(4, o.h + ly)));
+        return;
+      }
       const w = Math.max(8, o.w + lx);
       // Images keep their aspect ratio.
       const h = o.kind === 'image' ? (w * o.h) / o.w : Math.max(8, o.h + ly);
@@ -176,6 +183,9 @@ export function PageView(p: PageViewProps) {
         <div className="absolute left-1/2 top-1/2 origin-center" style={{ width: item.width * z, height: item.height * z, transform: `translate(-50%, -50%) rotate(${item.rotation}deg)` }}>
           <canvas ref={canvas} style={{ width: item.width * z, height: item.height * z }} className="block select-none" />
           {rendering && visible && <div className="absolute inset-0 animate-pulse bg-muted/40" />}
+          {p.marks.map((m) => (
+            <FieldValue key={m.key} m={m} z={z} />
+          ))}
           <svg className="pointer-events-none absolute inset-0" width={item.width * z} height={item.height * z} viewBox={`0 0 ${item.width} ${item.height}`}>
             {p.annots
               .filter((a) => a.kind === 'ink')
@@ -204,7 +214,9 @@ function AnnotView({ a, z, p, startOn }: { a: Annotation; z: number; p: PageView
         onPointerDown={(e) => startOn(e, a, 'move')}
         style={{ left: (b.x - 3) * z, top: (b.y - 3) * z, width: (b.w + 6) * z, height: (b.h + 6) * z }}
         className={cn('absolute', interactive ? 'cursor-move' : 'pointer-events-none', sel && 'outline outline-2 outline-offset-1 outline-signal')}
-      />
+      >
+        {sel && interactive && <span onPointerDown={(e) => startOn(e, a, 'resize')} className="absolute -bottom-1.5 -right-1.5 size-3 cursor-nwse-resize rounded-sm border border-white bg-signal" />}
+      </div>
     );
   }
   const style: React.CSSProperties = {
@@ -266,6 +278,35 @@ function AnnotView({ a, z, p, startOn }: { a: Annotation; z: number; p: PageView
       {inner}
       {sel && interactive && !editing && (
         <span onPointerDown={(e) => startOn(e, a, 'resize')} className="absolute -bottom-1.5 -right-1.5 size-3 cursor-nwse-resize rounded-sm border border-white bg-signal" />
+      )}
+    </div>
+  );
+}
+
+/** A form value as the saved file shows it: Helvetica, the field's size, pdf-lib's placement. */
+function FieldValue({ m, z }: { m: FieldMark; z: number }) {
+  const inner = m.pad - 1;
+  return (
+    <div className="pointer-events-none absolute overflow-hidden" style={{ left: m.x * z, top: m.y * z, width: m.w * z, height: m.h * z }}>
+      {m.cover && <div className="absolute" style={{ inset: inner * z, background: m.cover }} />}
+      {m.text && (
+        <div
+          className="absolute text-black"
+          style={{
+            left: m.pad * z,
+            right: m.pad * z,
+            fontFamily: 'Helvetica, Arial, "Leelawadee UI", sans-serif',
+            fontSize: m.size * z,
+            textAlign: m.align,
+            whiteSpace: m.multiline ? 'pre-wrap' : 'pre',
+            ...(m.multiline
+              ? { top: m.pad * z, lineHeight: 1.11 }
+              : // One line, its baseline `drop` below the box centre: with line-height 1 the Arial baseline is about 0.35 em below the line's centre.
+                { top: (m.h / 2 + m.drop - 0.85 * m.size) * z, lineHeight: 1 }),
+          }}
+        >
+          {m.text}
+        </div>
       )}
     </div>
   );

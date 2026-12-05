@@ -4,30 +4,12 @@
 import fontkit from '@pdf-lib/fontkit';
 import { PDFCheckBox, PDFDocument, PDFDropdown, PDFOptionList, PDFRadioGroup, PDFTextField, StandardFonts, degrees, rgb, type PDFFont, type PDFImage, type PDFPage } from 'pdf-lib';
 import { thaiFontUrl } from '@/lib/api';
+import type { FieldInfo } from './fields';
+import { drawShapedLine } from './shape';
 import { HIGHLIGHT, hexToRgb01, rotVec, type Annotation, type Asset, type EditorState, type PageItem } from './model';
-import { fetchBytes, rasterize, type Source } from './render';
+import { fetchBytes, openPdf, rasterize, renderInto, type Source } from './render';
 
-export interface FieldInfo {
-  name: string;
-  kind: 'text' | 'checkbox' | 'dropdown' | 'radio';
-  options: string[];
-  value: string;
-}
-
-/** The AcroForm fields of a PDF with their current values. */
-export async function readFields(bytes: Uint8Array): Promise<FieldInfo[]> {
-  const doc = await PDFDocument.load(bytes, { ignoreEncryption: true });
-  const out: FieldInfo[] = [];
-  for (const f of doc.getForm().getFields()) {
-    const name = f.getName();
-    if (f instanceof PDFTextField) out.push({ name, kind: 'text', options: [], value: f.getText() ?? '' });
-    else if (f instanceof PDFCheckBox) out.push({ name, kind: 'checkbox', options: [], value: f.isChecked() ? 'true' : 'false' });
-    else if (f instanceof PDFDropdown) out.push({ name, kind: 'dropdown', options: f.getOptions(), value: f.getSelected()[0] ?? '' });
-    else if (f instanceof PDFOptionList) out.push({ name, kind: 'dropdown', options: f.getOptions(), value: f.getSelected()[0] ?? '' });
-    else if (f instanceof PDFRadioGroup) out.push({ name, kind: 'radio', options: f.getOptions(), value: f.getSelected() ?? '' });
-  }
-  return out;
-}
+export { readFields, type FieldInfo } from './fields';
 
 let fontCache: Uint8Array | null = null;
 async function thaiFontBytes() {
@@ -52,6 +34,8 @@ const latin = (s: string) => /^[\x20-\x7e\xa0-\xff\n]*$/.test(s);
 
 class Drawer {
   private font: PDFFont | null = null;
+  /** The same font file, parsed for shaping (null when it could not be embedded). */
+  private shaper: ReturnType<typeof fontkit.create> | null = null;
   private helvetica: PDFFont | null = null;
   private images = new Map<string, PDFImage>();
   constructor(
@@ -64,7 +48,9 @@ class Drawer {
     if (!this.font) {
       try {
         // Not subset: pdf-lib's fontkit subsetting drops glyphs (saved text showed only some letters).
-        this.font = await this.doc.embedFont(await thaiFontBytes(), { subset: false });
+        const bytes = await thaiFontBytes();
+        this.font = await this.doc.embedFont(bytes, { subset: false });
+        this.shaper = fontkit.create(bytes);
       } catch {
         this.font = await this.doc.embedFont(StandardFonts.Helvetica);
       }
@@ -116,9 +102,13 @@ class Drawer {
           const font = await this.getFont(a.text ?? '');
           const size = a.fontSize ?? 12;
           const lines = (a.text ?? '').split('\n');
+          const shaper = font === this.font ? this.shaper : null;
           lines.forEach((line, i) => {
             if (!line) return;
-            page.drawText(line, { ...at(a, 3, 3 + size * 0.86 + i * size * 1.25), size, font, color, rotate: degrees(-a.rot) });
+            const o = at(a, 3, 3 + size * 0.86 + i * size * 1.25);
+            // Thai and other complex scripts: glyphs placed by fontkit's GSUB/GPOS layout.
+            if (shaper) drawShapedLine(page, font, shaper, line, { ...o, size, color: [r, g, b], deg: -a.rot });
+            else page.drawText(line, { ...o, size, font, color, rotate: degrees(-a.rot) });
           });
           if (a.border) page.drawRectangle({ ...at(a, 0, a.h), width: a.w, height: a.h, borderColor: color, borderWidth: 1.5, rotate: degrees(-a.rot) });
           break;
@@ -195,6 +185,16 @@ export async function buildPdf(input: BuildInput): Promise<Uint8Array> {
 
   // Anything else: a fresh file that holds only what is shown, so deleted and redacted content is gone.
   if (mainLib.getForm().getFields().length) mainLib.getForm().flatten();
+  // A redacted page is rasterized from a render. For pages of the main file with filled-in
+  // values, render the flattened file, so the new values are in the image as on screen.
+  let flatMain: Promise<Source> | null = null;
+  const renderForRaster = async (item: PageItem, c: HTMLCanvasElement, scale: number) => {
+    if (item.src.kind === 'pdf' && item.src.srcId === 'main' && Object.keys(input.formChanges).length) {
+      flatMain ??= mainLib.save().then(openPdf);
+      return renderInto(c, await flatMain, item.src.index, scale);
+    }
+    return input.renderPage(item, c, scale);
+  };
   const out = await PDFDocument.create();
   out.registerFontkit(fontkit);
   const drawer = new Drawer(out, input.assets);
@@ -217,7 +217,7 @@ export async function buildPdf(input: BuildInput): Promise<Uint8Array> {
     let ox = item.ox;
     let oy = item.oy;
     if (redactions.length) {
-      const jpeg = await rasterize(item, (c, scale) => input.renderPage(item, c, scale), redactions);
+      const jpeg = await rasterize(item, (c, scale) => renderForRaster(item, c, scale), redactions);
       const img = await out.embedJpg(jpeg);
       page = out.addPage([item.width, item.height]);
       page.drawImage(img, { x: 0, y: 0, width: item.width, height: item.height });

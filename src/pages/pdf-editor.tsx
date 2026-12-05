@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PDFDocument } from 'pdf-lib';
 import { buildPdf, buildSubset, describeEdits, readFields, type BuildInput, type FieldInfo } from '@/components/pdf/build';
 import { DocPicker, SignaturePad } from '@/components/pdf/dialogs';
+import { fieldMarks, type FieldMark } from '@/components/pdf/fields';
 import { COLORS, displaySize, uid, useHistory, type Annotation, type Asset, type EditorState, type PageItem, type Rotation, type Tool } from '@/components/pdf/model';
 import { PageView } from '@/components/pdf/page-view';
 import { bitmapOf, fetchBytes, openPdf, pagesOf, renderInto, vaultImage, type Source } from '@/components/pdf/render';
@@ -13,7 +14,7 @@ import { SidePanel, type PanelTab } from '@/components/pdf/side-panel';
 import { ThumbRail } from '@/components/pdf/thumb-rail';
 import { Button, Kbd, Select, Tip } from '@/components/ui';
 import { api, fileUrl, type DocDetail, type DocSummary, type Version } from '@/lib/api';
-import { useApp } from '@/lib/store';
+import { useApp, useLeaveGuard } from '@/lib/store';
 import { useToast } from '@/lib/toast';
 import { cn, message } from '@/lib/utils';
 
@@ -31,6 +32,15 @@ const TOOLS: { id: Tool; label: string; icon: typeof Type; key: string }[] = [
 
 const EMPTY: EditorState = { pages: [], annots: [], form: {} };
 const IMAGE_EXTS = ['jpg', 'jpeg', 'png', 'heic', 'heif', 'tif', 'tiff', 'webp', 'bmp', 'gif'];
+
+/** Width in points of text in Helvetica (Arial has the same metrics), for auto-sized form values. */
+let measureCtx: CanvasRenderingContext2D | null = null;
+function measure(text: string, size: number) {
+  measureCtx ??= document.createElement('canvas').getContext('2d');
+  if (!measureCtx) return text.length * size * 0.55;
+  measureCtx.font = '100px Helvetica, Arial, sans-serif';
+  return (measureCtx.measureText(text).width / 100) * size;
+}
 
 /** Points for an image page: 96 dpi, the long side at most one A4 length. */
 function imagePageSize(a: Asset) {
@@ -62,6 +72,7 @@ export function PdfEditor({ id }: { id: string }) {
   const [current, setCurrent] = useState<string | null>(null);
   const [tab, setTab] = useState<PanelTab>('form');
   const [suggestions, setSuggestions] = useState<Record<string, string> | null>(null);
+  const [aiStats, setAiStats] = useState<{ suggested: number; accepted: number } | null>(null);
   const [filling, setFilling] = useState(false);
   const [flatten, setFlatten] = useState(false);
   const [versions, setVersions] = useState<Version[] | null>(null);
@@ -119,6 +130,7 @@ export function PdfEditor({ id }: { id: string }) {
       setCurrent(pages[0]?.key ?? null);
       setPageSel(new Set(pages[0] ? [pages[0].key] : []));
       setSuggestions(null);
+      setAiStats(null);
       void api.versions(id).then(setVersions, () => setVersions([]));
     } catch (e) {
       setError(message(e));
@@ -189,6 +201,8 @@ export function PdfEditor({ id }: { id: string }) {
   };
 
   const formChanges = useMemo(() => Object.fromEntries(Object.entries(state.form).filter(([k, v]) => (formBase[k] ?? '') !== v)), [state.form, formBase]);
+  const marksFor = (item: PageItem): FieldMark[] =>
+    item.src.kind === 'pdf' && item.src.srcId === 'main' && fields.length ? fieldMarks(fields, formChanges, item.src.index, item, measure) : [];
   const redactions = state.annots.filter((a) => a.kind === 'redact').length;
   const dirty = hist.dirty;
   const input = (): BuildInput => ({ state, sources: sources.current, assets: assets.current, formChanges, fields, flatten, renderPage });
@@ -274,12 +288,13 @@ export function PdfEditor({ id }: { id: string }) {
 
   /* Save, export, AI ---------------------------------------------------- */
 
-  const saveNow = async (mode: 'version' | 'new' | 'export') => {
-    if (!doc) return;
+  /** True when the file was written. */
+  const saveNow = async (mode: 'version' | 'new' | 'export'): Promise<boolean> => {
+    if (!doc) return false;
     let path: string | null = null;
     if (mode === 'export') {
       path = await saveDialog({ defaultPath: `${title}.pdf`, title: 'Export a decrypted copy', filters: [{ name: 'PDF', extensions: ['pdf'] }] });
-      if (!path) return;
+      if (!path) return false;
     }
     setBusy(redactions ? 'Removing redacted content…' : 'Saving…');
     try {
@@ -292,19 +307,24 @@ export function PdfEditor({ id }: { id: string }) {
         const newId = await api.importBytes(`${name}.pdf`, bytes, { title: name, tags: doc.tags });
         refresh();
         toast(`Saved as a new document: ${name}`);
-        if (asNew) go({ name: 'pdf', id: newId });
+        if (asNew) go({ name: 'pdf', id: newId }, { force: true });
       } else {
         await api.saveVersion(id, bytes, describeEdits(initial.current, state, Object.keys(formChanges).length));
         refresh();
         toast('Saved. The previous file is kept under Versions.');
         await load();
       }
+      return true;
     } catch (e) {
       toast(message(e), 'error');
+      return false;
     } finally {
       setBusy(null);
     }
   };
+  // Leaving by any way (sidebar is hidden here, but the command palette, links, Lock and closing
+  // the window all go through the app store) asks to save first.
+  useLeaveGuard(() => dirty, () => saveNow('version'));
 
   const openAi = async () => {
     // One person per form: the holder of the newest valid ID, and only that person's documents.
@@ -322,7 +342,8 @@ export function PdfEditor({ id }: { id: string }) {
     setTab('form');
     try {
       const out = await api.aiFillForm(fields.map((f) => ({ name: f.name, kind: f.kind, options: f.options })), docs.map((d) => d.id), id);
-      setSuggestions(out);
+      setSuggestions(Object.keys(out).length ? out : null);
+      setAiStats(Object.keys(out).length ? { suggested: Object.keys(out).length, accepted: 0 } : null);
       if (!Object.keys(out).length) toast('The AI found nothing to fill from those documents.', 'error');
     } catch (e) {
       toast(message(e), 'error');
@@ -334,11 +355,16 @@ export function PdfEditor({ id }: { id: string }) {
     if (!suggestions) return;
     const form = { ...state.form };
     const rest = { ...suggestions };
-    for (const n of names) {
-      if (rest[n] !== undefined) form[n] = rest[n]!;
-      delete rest[n];
+    let n = 0;
+    for (const name of names) {
+      if (rest[name] !== undefined) {
+        form[name] = rest[name]!;
+        n++;
+      }
+      delete rest[name];
     }
     hist.commit({ ...state, form });
+    setAiStats((a) => a && { ...a, accepted: a.accepted + n });
     setSuggestions(Object.keys(rest).length ? rest : null);
   };
 
@@ -398,7 +424,6 @@ export function PdfEditor({ id }: { id: string }) {
   });
 
   const back = () => {
-    if (dirty && !window.confirm('Leave the editor? Your changes are not saved.')) return;
     go({ name: 'docs', filter: {}, title: 'All documents', peek: id });
   };
 
@@ -529,6 +554,7 @@ export function PdfEditor({ id }: { id: string }) {
                   index={i}
                   zoom={zoom}
                   annots={state.annots.filter((a) => a.pageKey === item.key)}
+                  marks={marksFor(item)}
                   tool={tool}
                   color={color}
                   fontSize={fontSize}
@@ -568,10 +594,14 @@ export function PdfEditor({ id }: { id: string }) {
             }
           }}
           suggestions={suggestions}
+          ai={aiStats}
           filling={filling}
           onFill={() => void openAi()}
           onAccept={accept}
-          onDismiss={() => setSuggestions(null)}
+          onDismiss={() => {
+            setSuggestions(null);
+            setAiStats(null);
+          }}
           flatten={flatten}
           setFlatten={setFlatten}
           selected={selAnnot}
