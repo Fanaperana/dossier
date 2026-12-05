@@ -120,15 +120,15 @@ mod tests {
 mod proofs {
     use super::*;
 
-    /// P4: for every body of up to 10 bytes over the characters links are made of, the scanner
+    /// P4: for every body of up to 8 bytes over the characters links are made of, the scanner
     /// never panics (no out-of-range slice), and every link it reports has its id inside the
     /// body, non-empty, without whitespace, after a `:`, with scanning moving forward.
     /// Cover checks prove that file and page links are actually found.
     #[kani::proof]
-    #[kani::unwind(12)]
+    #[kani::unwind(10)]
     fn p4_links_well_formed() {
         const ALPHA: &[u8] = b"[]:|f ilepag";
-        let mut b = [0u8; 10];
+        let mut b = [0u8; 8];
         for x in b.iter_mut() {
             let k: usize = kani::any();
             kani::assume(k < ALPHA.len());

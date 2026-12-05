@@ -109,7 +109,7 @@ mod proofs {
     /// P3: the parser never panics, and whatever it returns is a real calendar date in range,
     /// for every input of up to 10 bytes: a symbolic date-like prefix, then digits and separators.
     #[kani::proof]
-    #[kani::unwind(10)]
+    #[kani::unwind(12)]
     fn p3_only_real_dates() {
         let (buf, len) = crate::any_buf::<10>(&[b"", b"2024-", b"29/02/", b"31 Jan ", b"2567-"], b"0129-/ ");
         let s = core::str::from_utf8(&buf[..len]).unwrap();
