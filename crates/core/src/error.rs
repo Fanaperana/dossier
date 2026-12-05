@@ -19,6 +19,11 @@ pub enum Error {
     Ai(String),
     #[error("cannot read this file: {0}")]
     Extract(String),
+    /// A PDF that opens only with a password. The UI offers "Enter password…" for this text.
+    #[error("this PDF is protected with a password")]
+    NeedsPassword,
+    #[error("wrong password for this PDF")]
+    WrongPassword,
     #[error("database error: {0}")]
     Db(#[from] rusqlite::Error),
     #[error("file error: {0}")]

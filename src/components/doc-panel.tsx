@@ -8,7 +8,9 @@ import { GROUP_TONE, STATUS, iconByName } from '@/lib/meta';
 import { useApp } from '@/lib/store';
 import { useToast } from '@/lib/toast';
 import { bytes, cn, daysUntil, message, relative, untilText } from '@/lib/utils';
+import { invoke } from '@tauri-apps/api/core';
 import { DocPreview } from './doc-preview';
+import { PdfPasswordButton } from './pdf-password';
 import { RelatedList, VersionList } from './related-list';
 import { TagInput } from './tag-input';
 import { copyLink } from '@/lib/clipboard';
@@ -83,6 +85,18 @@ export function DocPanel({ id, onDeleted }: { id: string; onDeleted?(): void }) 
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   useEffect(() => setConfirmDelete(false), [id]);
+  // A protected PDF has no text until its password is given: ask whether it needs one.
+  const [locked, setLocked] = useState(false);
+  const maybeLocked = !!doc && doc.ext === 'pdf' && !doc.text.trim();
+  useEffect(() => {
+    setLocked(false);
+    if (!maybeLocked) return;
+    let live = true;
+    void invoke<boolean>('doc_needs_password', { id }).then((v) => live && setLocked(v), () => {});
+    return () => {
+      live = false;
+    };
+  }, [id, maybeLocked]);
 
   if (error) return <div className="p-6 text-[13px] text-red">{error}</div>;
   if (!doc) {
@@ -251,6 +265,20 @@ export function DocPanel({ id, onDeleted }: { id: string; onDeleted?(): void }) 
             <Button variant="ghost" size="sm" onClick={() => setConfirmDelete(false)}>
               Keep
             </Button>
+          </div>
+        )}
+
+        {locked && (
+          <div className="mt-3 flex flex-wrap items-center gap-2 rounded-md bg-amber-soft px-3 py-2 text-[12.5px]">
+            <span className="min-w-0 flex-1">This PDF is protected with a password, so its text was not read.</span>
+            <PdfPasswordButton
+              kind="doc"
+              id={doc.id}
+              onDone={() => {
+                setLocked(false);
+                refresh();
+              }}
+            />
           </div>
         )}
 

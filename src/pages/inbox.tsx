@@ -2,6 +2,7 @@ import { Ban, CalendarClock, Check, CircleAlert, Copy, FileQuestion, FolderOpen,
 import { useEffect, useMemo, useState } from 'react';
 import { DataTable, PeekPanel, type Column } from '@/components/data-table';
 import { DocPreview } from '@/components/doc-preview';
+import { PdfPasswordButton, needsPassword } from '@/components/pdf-password';
 import { Button, Kbd, Pill, Prop, TagPill, Tip, toneText } from '@/components/ui';
 import { api, candUrl, type Candidate, type CandidateState, type InboxCounts } from '@/lib/api';
 import { GROUP_TONE, iconByName } from '@/lib/meta';
@@ -153,10 +154,26 @@ export function InboxPage() {
         ),
       },
       ...(tab === 'not_doc' || tab === 'error' || tab === 'duplicate'
-        ? [{ id: 'why', label: 'Why', icon: <CircleAlert />, width: 'minmax(140px, 1.2fr)', sortable: false, render: (c: Candidate) => <span className="truncate text-faint">{c.reason}</span> } satisfies Column<Candidate>]
+        ? [
+            {
+              id: 'why',
+              label: 'Why',
+              icon: <CircleAlert />,
+              width: 'minmax(140px, 1.2fr)',
+              sortable: false,
+              render: (c: Candidate) =>
+                c.state === 'error' && needsPassword(c.reason) ? (
+                  <span className="flex min-w-0 items-center gap-2" onClick={(e) => e.stopPropagation()}>
+                    <PdfPasswordButton kind="inbox" id={c.id} onDone={refresh} />
+                  </span>
+                ) : (
+                  <span className="truncate text-faint">{c.reason}</span>
+                ),
+            } satisfies Column<Candidate>,
+          ]
         : []),
     ],
-    [type, tab],
+    [type, tab, refresh],
   );
 
   const current = rows?.find((r) => r.id === peek);
@@ -268,6 +285,7 @@ export function InboxPage() {
           toolbar={
             tab !== 'imported' && (
               <>
+                {current.state === 'error' && needsPassword(current.reason) && <PdfPasswordButton kind="inbox" id={current.id} onDone={refresh} />}
                 {tab === 'pending' && (
                   <Button size="sm" disabled={busy} onClick={() => void act([current.id], 'ignore')}>
                     <Ban /> Ignore <Kbd>I</Kbd>
