@@ -16,7 +16,7 @@ import { Decoration, EditorView, ViewPlugin, WidgetType, drawSelection, dropCurs
 import { tags as t } from '@lezer/highlight';
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { api, type DocSummary, type PageSummary } from '@/lib/api';
-import { FloatingLinkCard, LINK_RE, SVG, type LinkKind } from './links';
+import { FloatingLinkCard, LINK_RE, SVG, docDetails, pageDetails, type LinkKind } from './links';
 import './editor.css';
 
 const highlight = HighlightStyle.define([
@@ -242,10 +242,12 @@ function linkSource(getCtx: () => Ctx) {
     };
     const options: Opt[] = [];
     if (kind !== 'page') {
-      for (const d of found.docs) options.push({ label: d.title, detail: getCtx().typeLabel(d.doc_type), section: 'Documents', svg: 'file', apply: apply('file', d.id, d.title) });
+      const details = docDetails(found.docs, getCtx().typeLabel);
+      found.docs.forEach((d, i) => options.push({ label: d.title, detail: details[i], section: 'Documents', svg: 'file', apply: apply('file', d.id, d.title) }));
     }
     if (kind !== 'file') {
-      for (const p of found.pages) options.push({ label: p.title, detail: 'Page', section: 'Pages', glyph: p.icon || undefined, svg: p.icon ? undefined : 'page', apply: apply('page', p.id, p.title) });
+      const details = pageDetails(found.pages);
+      found.pages.forEach((p, i) => options.push({ label: p.title, detail: details[i], section: 'Pages', glyph: p.icon || undefined, svg: p.icon ? undefined : 'page', apply: apply('page', p.id, p.title) }));
     }
     if (!options.length) options.push({ label: 'No match', detail: 'Type other words', apply: () => {} });
     return { from, options, filter: false };

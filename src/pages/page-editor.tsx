@@ -12,7 +12,7 @@ import { TagInput } from '@/components/tag-input';
 import { Button, Dialog, Empty, Prop, TagPill, Tip } from '@/components/ui';
 import { api, type Page, type PageSummary } from '@/lib/api';
 import { importFiles, linkText, nameFor } from '@/lib/clipboard';
-import { useApp } from '@/lib/store';
+import { useApp, useLeaveGuard } from '@/lib/store';
 import { useToast } from '@/lib/toast';
 import { cn, day, message, plural, relative } from '@/lib/utils';
 import '@/components/editor/editor.css';
@@ -145,6 +145,17 @@ export function PageEditor({ id }: { id: string }) {
       timer.current = window.setTimeout(() => void saveNow(), 700);
     },
     [saveNow],
+  );
+
+  // Leaving with edits that are not saved yet (a failed save, or typing in the last 700 ms before
+  // Lock or closing the window): save first, and ask only if that fails.
+  useLeaveGuard(
+    () => dirty.current || timer.current !== null,
+    async () => {
+      await saveNow();
+      return !dirty.current;
+    },
+    true,
   );
 
   // Save what is pending when the page closes.

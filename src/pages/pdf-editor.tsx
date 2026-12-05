@@ -14,7 +14,7 @@ import { SidePanel, type PanelTab } from '@/components/pdf/side-panel';
 import { ThumbRail } from '@/components/pdf/thumb-rail';
 import { Button, Kbd, Select, Tip } from '@/components/ui';
 import { api, fileUrl, type DocDetail, type DocSummary, type Version } from '@/lib/api';
-import { useApp } from '@/lib/store';
+import { useApp, useLeaveGuard } from '@/lib/store';
 import { useToast } from '@/lib/toast';
 import { cn, message } from '@/lib/utils';
 
@@ -288,12 +288,13 @@ export function PdfEditor({ id }: { id: string }) {
 
   /* Save, export, AI ---------------------------------------------------- */
 
-  const saveNow = async (mode: 'version' | 'new' | 'export') => {
-    if (!doc) return;
+  /** True when the file was written. */
+  const saveNow = async (mode: 'version' | 'new' | 'export'): Promise<boolean> => {
+    if (!doc) return false;
     let path: string | null = null;
     if (mode === 'export') {
       path = await saveDialog({ defaultPath: `${title}.pdf`, title: 'Export a decrypted copy', filters: [{ name: 'PDF', extensions: ['pdf'] }] });
-      if (!path) return;
+      if (!path) return false;
     }
     setBusy(redactions ? 'Removing redacted content…' : 'Saving…');
     try {
@@ -306,19 +307,24 @@ export function PdfEditor({ id }: { id: string }) {
         const newId = await api.importBytes(`${name}.pdf`, bytes, { title: name, tags: doc.tags });
         refresh();
         toast(`Saved as a new document: ${name}`);
-        if (asNew) go({ name: 'pdf', id: newId });
+        if (asNew) go({ name: 'pdf', id: newId }, { force: true });
       } else {
         await api.saveVersion(id, bytes, describeEdits(initial.current, state, Object.keys(formChanges).length));
         refresh();
         toast('Saved. The previous file is kept under Versions.');
         await load();
       }
+      return true;
     } catch (e) {
       toast(message(e), 'error');
+      return false;
     } finally {
       setBusy(null);
     }
   };
+  // Leaving by any way (sidebar is hidden here, but the command palette, links, Lock and closing
+  // the window all go through the app store) asks to save first.
+  useLeaveGuard(() => dirty, () => saveNow('version'));
 
   const openAi = async () => {
     // One person per form: the holder of the newest valid ID, and only that person's documents.
@@ -418,7 +424,6 @@ export function PdfEditor({ id }: { id: string }) {
   });
 
   const back = () => {
-    if (dirty && !window.confirm('Leave the editor? Your changes are not saved.')) return;
     go({ name: 'docs', filter: {}, title: 'All documents', peek: id });
   };
 

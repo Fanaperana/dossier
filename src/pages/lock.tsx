@@ -89,6 +89,8 @@ function Unlock({ workspaces, chosen, onChoose, onUnlocked, onCreate, onRestore,
     }
   };
 
+  const hints = folderHints(workspaces);
+  const newest = newestOfSameName(workspaces);
   return (
     <form onSubmit={submit} className="space-y-4">
       {workspaces.length > 1 ? (
@@ -102,7 +104,16 @@ function Unlock({ workspaces, chosen, onChoose, onUnlocked, onCreate, onRestore,
             >
               <Lock className="size-4 shrink-0 text-muted-foreground" />
               <div className="min-w-0 flex-1">
-                <div className="text-[13px] font-medium">{w.name}</div>
+                <div className="flex min-w-0 items-center gap-1.5 text-[13px] font-medium">
+                  <span className="truncate">{w.name}</span>
+                  {/* Two vaults with the same name: the folder that differs, and which was opened last. */}
+                  {hints.get(w.path) && (
+                    <span title={w.path} className="shrink-0 truncate rounded bg-muted px-1.5 font-mono text-[11px] font-normal text-muted-foreground">
+                      in {hints.get(w.path)}
+                    </span>
+                  )}
+                  {newest.has(w.path) && <span className="shrink-0 text-[11px] font-normal text-signal">last opened</span>}
+                </div>
                 <div className="truncate text-[11.5px] text-faint">{shortPath(w.path, 2)} · opened {relative(w.last_opened)}</div>
               </div>
               {chosen?.path === w.path && <Check className="size-4 text-signal" />}
@@ -289,4 +300,40 @@ function CreateVault({ canGoBack, onBack, onUnlocked, onRestore }: { canGoBack: 
       </form>
     </Shell>
   );
+}
+
+/**
+ * For vaults that share a name: the nearest folder in their paths (from the vault folder up)
+ * that differs between them, e.g. "Documents" and "l-restored" for two "Personal" vaults.
+ */
+function folderHints(ws: Workspace[]) {
+  const out = new Map<string, string>();
+  const groups = new Map<string, Workspace[]>();
+  for (const w of ws) groups.set(w.name.trim().toLowerCase(), [...(groups.get(w.name.trim().toLowerCase()) ?? []), w]);
+  for (const g of groups.values()) {
+    if (g.length < 2) continue;
+    const segs = g.map((w) => w.path.split(/[\\/]/).filter(Boolean).reverse());
+    const depth = Math.max(...segs.map((x) => x.length));
+    let found = false;
+    for (let d = 0; d < depth && !found; d++) {
+      const vals = segs.map((x) => x[d] ?? x.at(-1)!);
+      if (new Set(vals.map((v) => v.toLowerCase())).size !== g.length) continue;
+      g.forEach((w, i) => out.set(w.path, vals[i]!));
+      found = true;
+    }
+    if (!found) g.forEach((w) => out.set(w.path, shortPath(w.path, 2)));
+  }
+  return out;
+}
+
+/** Paths of the most recently opened vault of each repeated name. */
+function newestOfSameName(ws: Workspace[]) {
+  const out = new Set<string>();
+  const by = new Map<string, Workspace[]>();
+  for (const w of ws) by.set(w.name.trim().toLowerCase(), [...(by.get(w.name.trim().toLowerCase()) ?? []), w]);
+  for (const g of by.values()) {
+    const opened = g.filter((w) => w.last_opened).sort((a, b) => b.last_opened!.localeCompare(a.last_opened!));
+    if (g.length > 1 && opened[0]) out.add(opened[0].path);
+  }
+  return out;
 }
