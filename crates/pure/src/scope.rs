@@ -14,8 +14,17 @@ mod proofs {
 
     const NAMES: [&str; 3] = ["tax", "id", "travel"];
 
-    fn subset(mask: u8) -> Vec<&'static str> {
-        NAMES.iter().enumerate().filter(|(i, _)| mask & (1 << i) != 0).map(|(_, n)| *n).collect()
+    /// The names whose bit is set in `mask`, in a fixed array (no heap), and how many there are.
+    fn subset(mask: u8) -> ([&'static str; 3], usize) {
+        let mut out = [""; 3];
+        let mut n = 0;
+        for (i, name) in NAMES.iter().enumerate() {
+            if mask & (1 << i) != 0 {
+                out[n] = name;
+                n += 1;
+            }
+        }
+        (out, n)
     }
 
     /// P7: no leak. Over every combination of scope tags, scope types, document tags and
@@ -23,25 +32,28 @@ mod proofs {
     /// allowed by a tag-limited scope; a document of another type is never allowed by a
     /// type-limited scope; an empty scope allows everything; and adding a limit never shows more.
     #[kani::proof]
-    #[kani::unwind(5)]
+    #[kani::unwind(8)]
+    #[kani::solver(cadical)]
     fn p7_scope_never_leaks() {
         let (st, sy, dt): (u8, u8, u8) = (kani::any(), kani::any(), kani::any());
         kani::assume(st < 8 && sy < 8 && dt < 8);
         let ty: usize = kani::any();
         kani::assume(ty < 3);
-        let (stags, stypes, dtags, dtype) = (subset(st), subset(sy), subset(dt), NAMES[ty]);
-        let ok = allows(&stags, &stypes, &dtags, dtype);
+        let ((a, na), (b, nb), (c, nc)) = (subset(st), subset(sy), subset(dt));
+        let (stags, stypes, dtags, dtype) = (&a[..na], &b[..nb], &c[..nc], NAMES[ty]);
+        let ok = allows(stags, stypes, dtags, dtype);
         if st != 0 && st & dt == 0 {
             assert!(!ok);
         }
         if sy != 0 && sy & (1 << ty) == 0 {
             assert!(!ok);
         }
-        let none: Vec<&str> = vec![];
-        assert!(allows(&none, &none, &dtags, dtype));
+        let none: [&str; 0] = [];
+        assert!(allows(&none, &none, dtags, dtype));
         // Narrowing: a scope with a type limit allows no more than the same scope without it.
         if ok {
-            assert!(allows(&stags, &none, &dtags, dtype));
+            assert!(allows(stags, &none, dtags, dtype));
         }
+        kani::cover!(ok && st != 0 && sy != 0, "a limited scope allows a matching document");
     }
 }

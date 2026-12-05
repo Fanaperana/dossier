@@ -28,6 +28,7 @@ mod proofs {
     /// P6: every day count has exactly the status of the documented ranges, and later expiry
     /// never gives a worse status (monotone): Expired < Expiring < Valid.
     #[kani::proof]
+    #[kani::solver(cadical)]
     fn p6_status_ranges_and_monotone() {
         let a: i64 = kani::any();
         let b: i64 = kani::any();

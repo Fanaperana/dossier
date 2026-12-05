@@ -28,27 +28,60 @@ pub fn days_in_month(y: i32, m: u8) -> u8 {
     }
 }
 
-fn month_of(p: &str) -> Option<u8> {
-    if let Ok(n) = p.parse::<u8>() {
-        return (1..=12).contains(&n).then_some(n);
+/// A number of 1 to 4 ASCII digits.
+fn num(p: &str) -> Option<i32> {
+    if p.is_empty() || p.len() > 4 || !p.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
     }
-    const NAMES: [&str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
-    let l = p.to_ascii_lowercase();
-    NAMES.iter().position(|n| l.starts_with(n)).map(|i| i as u8 + 1)
+    Some(p.bytes().fold(0, |v, b| v * 10 + i32::from(b - b'0')))
 }
 
-/// Parse a printed date. Ambiguous `01/02/2030` is read as day/month.
+/// A month as a number (`1`, `01`) or a name (`Jan`, `january`, `FEB.`).
+fn month_of(p: &str) -> Option<u8> {
+    if !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()) {
+        // Leading zeros are fine; anything above 12 (or too long to be a month) is not a month.
+        let n = p.bytes().try_fold(0u8, |v, b| v.checked_mul(10)?.checked_add(b - b'0'))?;
+        return (1..=12).contains(&n).then_some(n);
+    }
+    const NAMES: [&[u8; 3]; 12] = [b"jan", b"feb", b"mar", b"apr", b"may", b"jun", b"jul", b"aug", b"sep", b"oct", b"nov", b"dec"];
+    let b = p.as_bytes();
+    if b.len() < 3 {
+        return None;
+    }
+    NAMES.iter().position(|n| b[..3].eq_ignore_ascii_case(&n[..])).map(|i| i as u8 + 1)
+}
+
+/// The three parts of a date, split at `-`, `/`, `.`, `,` and whitespace, without allocating.
+/// More or fewer than three parts is not a date.
+fn three_parts(s: &str) -> Option<[&str; 3]> {
+    let mut parts = [""; 3];
+    let mut n = 0;
+    let mut start = None;
+    for (i, c) in s.char_indices().chain(core::iter::once((s.len(), ' '))) {
+        let sep = matches!(c, '-' | '/' | '.' | ',') || c.is_whitespace();
+        match (sep, start) {
+            (false, None) => start = Some(i),
+            (true, Some(st)) => {
+                if n == 3 {
+                    return None;
+                }
+                parts[n] = &s[st..i];
+                n += 1;
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    (n == 3).then_some(parts)
+}
+
+/// Parse a printed date. Ambiguous `01/02/2030` is read as day/month. Allocation-free.
 pub fn parse(s: &str) -> Option<Ymd> {
     let s = s.trim().trim_end_matches('.');
     if s.is_empty() {
         return None;
     }
-    let cleaned: String = s.chars().map(|c| if c == ',' { ' ' } else { c }).collect();
-    let parts: Vec<&str> = cleaned.split(|c: char| c == '-' || c == '/' || c == '.' || c.is_whitespace()).filter(|p| !p.is_empty()).collect();
-    if parts.len() != 3 {
-        return None;
-    }
-    let num = |p: &str| if p.len() <= 4 && p.bytes().all(|b| b.is_ascii_digit()) { p.parse::<i32>().ok() } else { None };
+    let parts = three_parts(s)?;
     let (y, m, d) = if parts[0].len() == 4 {
         (num(parts[0])?, month_of(parts[1])?, num(parts[2])?)
     } else if parts[2].len() == 4 {
@@ -99,6 +132,18 @@ mod tests {
         assert_eq!(iso("2030-02-30"), None);
         assert_eq!(iso("soon"), None);
         assert_eq!(iso("99999999/1/2030"), None);
+        // Separators, case and spacing.
+        assert_eq!(iso("15 jan. 2030").as_deref(), Some("2030-01-15"));
+        assert_eq!(iso("Feb. 3, 2030").as_deref(), Some("2030-02-03"));
+        assert_eq!(iso(" 5-6-2030 ").as_deref(), Some("2030-06-05"));
+        assert_eq!(iso("5  6\t2030").as_deref(), Some("2030-06-05"));
+        assert_eq!(iso("15\u{a0}Janvier\u{a0}2030").as_deref(), Some("2030-01-15"));
+        assert_eq!(iso("2030/1/5").as_deref(), Some("2030-01-05"));
+        assert_eq!(iso("01/012/2030").as_deref(), Some("2030-12-01"));
+        // Not dates.
+        for bad in ["1/2/3/2030", "2030-13-01", "2030-00-10", "32/01/2030", "1/2/30", "Ja 5 2030", "15 ภาษี 2030", "", ".", "2030-1"] {
+            assert_eq!(iso(bad), None, "{bad}");
+        }
     }
 }
 
@@ -109,10 +154,10 @@ mod proofs {
     /// P3: the parser never panics, and whatever it returns is a real calendar date in range,
     /// for every input of up to 10 bytes: a symbolic date-like prefix, then digits and separators.
     #[kani::proof]
-    #[kani::unwind(12)]
+    #[kani::unwind(16)]
     fn p3_only_real_dates() {
         let (buf, len) = crate::any_buf::<10>(&[b"", b"2024-", b"29/02/", b"31 Jan ", b"2567-"], b"0129-/ ");
-        let s = core::str::from_utf8(&buf[..len]).unwrap();
+        let s = crate::ascii(&buf[..len]);
         let r = parse(s);
         kani::cover!(r.is_some(), "some input is a date");
         kani::cover!(r.is_none() && s.len() >= 8, "some long input is rejected");
@@ -125,6 +170,7 @@ mod proofs {
 
     /// P3b: the month length table agrees with the leap-year rule for every year in range.
     #[kani::proof]
+    #[kani::solver(cadical)]
     fn p3_february() {
         let y: i32 = kani::any();
         kani::assume((MIN_YEAR..=MAX_YEAR).contains(&y));

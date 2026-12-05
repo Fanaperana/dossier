@@ -22,52 +22,47 @@ pub struct Found {
     pub next: usize,
 }
 
-fn find(b: &[u8], from: usize, pat: [u8; 2]) -> Option<usize> {
+/// The next well-formed link at or after `from`, without allocating. Malformed `[[…]]` are
+/// skipped. With extra brackets (`[[[[file:x]]`) the innermost `[[` counts. One linear pass:
+/// remember where the last `[[` ended; at each `]]` check what lies between.
+pub fn scan(b: &[u8], from: usize) -> Option<Found> {
     let mut i = from;
+    let mut open: Option<usize> = None;
     while i + 1 < b.len() {
-        if b[i] == pat[0] && b[i + 1] == pat[1] {
-            return Some(i);
+        if b[i] == b'[' && b[i + 1] == b'[' {
+            open = Some(i + 2);
+            i += 2;
+        } else if b[i] == b']' && b[i + 1] == b']' {
+            if let Some(start) = open.take()
+                && let Some(f) = link_at(b, start, i)
+            {
+                return Some(f);
+            }
+            i += 2;
+        } else {
+            i += 1;
         }
-        i += 1;
     }
     None
 }
 
-/// The next well-formed link at or after `from`, without allocating. Malformed `[[…]]` are
-/// skipped. With extra brackets (`[[[[file:x]]`) the innermost `[[` counts.
-pub fn scan(b: &[u8], from: usize) -> Option<Found> {
-    let mut pos = from;
-    loop {
-        let open = find(b, pos, *b"[[")?;
-        let close = find(b, open + 2, *b"]]")?;
-        // Innermost "[[" before this "]]".
-        let mut start = open + 2;
-        while let Some(o) = find(b, start, *b"[[") {
-            if o + 2 > close {
-                break;
-            }
-            start = o + 2;
-        }
-        let inner = &b[start..close];
-        if let Some(colon) = inner.iter().position(|&c| c == b':') {
-            let kind = match trim(&inner[..colon]) {
-                b"file" => Some(Kind::File),
-                b"page" => Some(Kind::Page),
-                _ => None,
-            };
-            let target = &inner[colon + 1..];
-            let id_len = target.iter().position(|&c| c == b'|').unwrap_or(target.len());
-            let (lead, id) = trim_with_offset(&target[..id_len]);
-            if let Some(kind) = kind
-                && !id.is_empty()
-                && !id.iter().any(|c| c.is_ascii_whitespace())
-            {
-                let id_start = start + colon + 1 + lead;
-                return Some(Found { kind, id_start, id_end: id_start + id.len(), next: close + 2 });
-            }
-        }
-        pos = close + 2;
+/// The link `kind:id|label` between `start` and the `]]` at `close`, if it is well formed.
+fn link_at(b: &[u8], start: usize, close: usize) -> Option<Found> {
+    let inner = &b[start..close];
+    let colon = inner.iter().position(|&c| c == b':')?;
+    let kind = match trim(&inner[..colon]) {
+        b"file" => Kind::File,
+        b"page" => Kind::Page,
+        _ => return None,
+    };
+    let target = &inner[colon + 1..];
+    let id_len = target.iter().position(|&c| c == b'|').unwrap_or(target.len());
+    let (lead, id) = trim_with_offset(&target[..id_len]);
+    if id.is_empty() || id.iter().any(|c| c.is_ascii_whitespace()) {
+        return None;
     }
+    let id_start = start + colon + 1 + lead;
+    Some(Found { kind, id_start, id_end: id_start + id.len(), next: close + 2 })
 }
 
 fn trim(b: &[u8]) -> &[u8] {
@@ -120,28 +115,36 @@ mod tests {
 mod proofs {
     use super::*;
 
-    /// P4: for every body of up to 8 bytes over the characters links are made of, the scanner
-    /// never panics (no out-of-range slice), and every link it reports has its id inside the
-    /// body, non-empty, without whitespace, after a `:`, with scanning moving forward.
-    /// Cover checks prove that file and page links are actually found.
+    fn check(body: &[u8]) -> Option<Found> {
+        let f = scan(body, 0)?;
+        assert!(f.id_start < f.id_end && f.id_end <= body.len());
+        assert!(!body[f.id_start..f.id_end].iter().any(|c| c.is_ascii_whitespace()));
+        assert!(body[..f.id_start].contains(&b':'));
+        assert!(f.next > f.id_end && f.next <= body.len());
+        Some(f)
+    }
+
+    /// P4a: for every body of up to 5 bytes over the characters links are made of (all bytes
+    /// symbolic), the scanner never panics (no out-of-range slice) and every reported link has
+    /// its id inside the body, non-empty, without whitespace, after a `:`, and scanning moves forward.
     #[kani::proof]
-    #[kani::unwind(10)]
+    #[kani::solver(cadical)]
+    #[kani::unwind(7)]
+    fn p4_links_never_panic() {
+        let (buf, len) = crate::any_buf::<5>(&[b""], b"[]:| x");
+        let _ = check(&buf[..len]);
+        kani::cover!(len == 5 && scan(&buf[..len], 0).is_none(), "a full body without a link is scanned");
+    }
+
+    /// P4b: the same guarantees for link-shaped bodies of up to 10 bytes: a symbolic prefix
+    /// (`[[file:`, `[[page:`, or extra brackets `[[[[file:`), then
+    /// symbolic bytes. Cover checks prove that file and page links are actually found.
+    #[kani::proof]
+    #[kani::solver(cadical)]
+    #[kani::unwind(12)]
     fn p4_links_well_formed() {
-        const ALPHA: &[u8] = b"[]:|f ilepag";
-        let mut b = [0u8; 8];
-        for x in b.iter_mut() {
-            let k: usize = kani::any();
-            kani::assume(k < ALPHA.len());
-            *x = ALPHA[k];
-        }
-        let len: usize = kani::any();
-        kani::assume(len <= b.len());
-        let body = &b[..len];
-        if let Some(f) = scan(body, 0) {
-            assert!(f.id_start < f.id_end && f.id_end <= body.len());
-            assert!(!body[f.id_start..f.id_end].iter().any(|c| c.is_ascii_whitespace()));
-            assert!(body[..f.id_start].contains(&b':'));
-            assert!(f.next > f.id_end && f.next <= body.len());
+        let (buf, len) = crate::any_buf::<10>(&[b"[[file:", b"[[page:", b"[[[[file:"], b"[]:| x");
+        if let Some(f) = check(&buf[..len]) {
             kani::cover!(f.kind == Kind::File, "a file link is found");
             kani::cover!(f.kind == Kind::Page, "a page link is found");
         }

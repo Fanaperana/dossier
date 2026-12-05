@@ -35,10 +35,11 @@ mod proofs {
     /// If allowed, the name has no `..`, `\` or `:`, does not start with `/`, and is one of the
     /// three shapes. The cover checks prove that allowed blob names are actually reached.
     #[kani::proof]
+    #[kani::solver(cadical)]
     #[kani::unwind(14)]
     fn p1_restore_never_escapes_the_vault() {
         let (buf, len) = crate::any_buf::<12>(&[b"", b"blobs/", b"vault.json", b"index.db", b"../", b"/", b"blobs/.."], b"./\\:a0");
-        let name = core::str::from_utf8(&buf[..len]).unwrap();
+        let name = crate::ascii(&buf[..len]);
         let b = name.as_bytes();
         let ok = entry_allowed(name);
         kani::cover!(ok && b.len() > 6 && &b[..6] == b"blobs/", "a blob path is allowed");

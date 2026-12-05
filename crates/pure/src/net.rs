@@ -44,10 +44,11 @@ mod proofs {
     /// `:`, `/` or the end. So "127.0.0.1.evil.com", "[::1].evil" and "localhost@evil" are refused.
     /// Inputs: a symbolic prefix (each host, and look-alikes), then symbolic characters (20 bytes in all).
     #[kani::proof]
+    #[kani::solver(cadical)]
     #[kani::unwind(24)]
     fn p8_ai_only_on_this_pc() {
         let (buf, len) = crate::any_buf::<20>(&[b"http://localhost", b"http://127.0.0.1", b"http://[::1]", b"http://[::", b"https://"], b".:/@e]");
-        let url = core::str::from_utf8(&buf[..len]).unwrap();
+        let url = crate::ascii(&buf[..len]);
         let ok = is_loopback(url);
         kani::cover!(ok && buf[7] == b'[', "an IPv6 loopback URL is accepted");
         kani::cover!(ok && buf[7] == b'l', "a localhost URL is accepted");

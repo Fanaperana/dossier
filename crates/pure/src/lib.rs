@@ -36,3 +36,12 @@ pub(crate) fn any_buf<const N: usize>(prefixes: &[&[u8]], alphabet: &[u8]) -> ([
     kani::assume(len >= p.len().min(N) && len <= N);
     (buf, len)
 }
+
+/// Kani helper: the buffer as text. Every prefix and alphabet used in the proofs is ASCII, so
+/// the bytes are valid UTF-8; skipping `from_utf8`'s validation keeps the solver fast.
+#[cfg(kani)]
+pub(crate) fn ascii(b: &[u8]) -> &str {
+    assert!(b.is_ascii());
+    // SAFETY: checked just above: ASCII is valid UTF-8.
+    unsafe { core::str::from_utf8_unchecked(b) }
+}
