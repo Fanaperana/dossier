@@ -1,9 +1,10 @@
 import { open } from '@tauri-apps/plugin-dialog';
-import { ArchiveRestore, ArrowLeft, Check, ChevronRight, Copy, FolderOpen, KeyRound, LoaderCircle, Lock, Plus, ShieldCheck, FolderLock } from 'lucide-react';
+import { ArchiveRestore, ArrowLeft, Check, TriangleAlert, ChevronRight, Copy, FolderOpen, KeyRound, LoaderCircle, Lock, Plus, ShieldCheck, FolderLock } from 'lucide-react';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { RestoreBackup } from '@/components/backup';
 import { Button, Field, Input } from '@/components/ui';
 import { api, type VaultInfo, type Workspace } from '@/lib/api';
+import { useToast } from '@/lib/toast';
 import { cn, message, relative, shortPath } from '@/lib/utils';
 
 function Shell({ children }: { children: ReactNode }) {
@@ -73,17 +74,26 @@ function Unlock({ workspaces, chosen, onChoose, onUnlocked, onCreate, onRestore,
   const [recovery, setRecovery] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Another PC holds the vault (its in-use marker is fresh): offer "Open anyway".
+  const [inUse, setInUse] = useState(false);
+  const toast = useToast();
 
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
+  const submit = async (e: FormEvent | null, force = false) => {
+    e?.preventDefault();
     if (!chosen) return;
     setBusy(true);
     setError(null);
     try {
-      onUnlocked(await api.unlock(chosen.path, secret, recovery));
+      const info = await api.unlock(chosen.path, secret, recovery, force);
+      setInUse(false);
+      for (const w of info.warnings ?? []) toast(w, 'error');
+      onUnlocked(info);
     } catch (err) {
-      setError(message(err));
-      setSecret('');
+      const msg = message(err);
+      setError(msg);
+      const busyElsewhere = msg.startsWith('This vault is open on another PC');
+      setInUse(busyElsewhere);
+      if (!busyElsewhere) setSecret('');
     } finally {
       setBusy(false);
     }
@@ -128,6 +138,14 @@ function Unlock({ workspaces, chosen, onChoose, onUnlocked, onCreate, onRestore,
         />
       </Field>
       {error && <div className="text-[12.5px] text-red">{error}</div>}
+      {inUse && (
+        <div className="space-y-2 rounded-md border border-border bg-hover p-2.5 text-[12.5px] text-muted-foreground">
+          <p>Opening a vault on two PCs at once can damage its index when your sync app copies one PC's changes over the other's.</p>
+          <Button className="w-full" disabled={busy} onClick={() => submit(null, true)}>
+            <TriangleAlert /> Open anyway
+          </Button>
+        </div>
+      )}
       <Button type="submit" variant="primary" size="md" className="h-9 w-full" disabled={!secret || busy || !chosen}>
         {busy ? <LoaderCircle className="animate-spin" /> : <ShieldCheck />} Unlock
       </Button>

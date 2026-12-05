@@ -27,6 +27,8 @@ pub struct VaultInfo {
     pub created_at: String,
     pub documents: i64,
     pub disk_bytes: u64,
+    /// Problems with the vault folder to show the user (sync conflict copies of the index).
+    pub warnings: Vec<String>,
 }
 
 impl Vault {
@@ -60,6 +62,16 @@ impl Vault {
     pub fn unlock_with_recovery(dir: &Path, recovery_key: &str) -> Result<Vault> {
         let kf = KeyFile::load(dir)?;
         let dek = kf.unlock_with_recovery(recovery_key)?;
+        Self::open_with_dek(dir, kf, dek)
+    }
+
+    /// Unlock for the app: check the secret, then refuse with [`Error::InUse`] while another PC
+    /// holds a fresh in-use lease (unless `force`), before the index is opened. The caller takes
+    /// the lease with [`crate::lease::Guard::acquire`] once the session is live.
+    pub fn unlock_checked(dir: &Path, secret: &str, recovery: bool, force: bool) -> Result<Vault> {
+        let kf = KeyFile::load(dir)?;
+        let dek = if recovery { kf.unlock_with_recovery(secret)? } else { kf.unlock(secret)? };
+        crate::lease::check(dir, force)?;
         Self::open_with_dek(dir, kf, dek)
     }
 
@@ -109,7 +121,7 @@ impl Vault {
     pub fn info(&self) -> Result<VaultInfo> {
         let kf = self.keyfile.lock().map_err(|_| Error::Locked)?.clone();
         let documents = self.conn()?.query_row("SELECT count(*) FROM documents", [], |r| r.get(0))?;
-        Ok(VaultInfo { id: kf.id, name: kf.name, dir: self.dir.display().to_string(), created_at: kf.created_at, documents, disk_bytes: self.disk_usage() })
+        Ok(VaultInfo { id: kf.id, name: kf.name, dir: self.dir.display().to_string(), created_at: kf.created_at, documents, disk_bytes: self.disk_usage(), warnings: crate::lease::conflict_warning(&self.dir).into_iter().collect() })
     }
 }
 
@@ -128,6 +140,23 @@ pub(crate) fn test_vault() -> (tempfile::TempDir, Vault) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unlock_checked_refuses_a_vault_open_on_another_pc() {
+        let (dir, v) = test_vault();
+        drop(v);
+        let lease = crate::lease::Lease { machine: "another machine".into(), pid: 1, heartbeat: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() - 130 };
+        std::fs::write(dir.path().join(crate::lease::FILE_NAME), serde_json::to_vec(&lease).unwrap()).unwrap();
+        // A wrong passphrase is still reported as such; the lease is only checked after the secret.
+        assert!(matches!(Vault::unlock_checked(dir.path(), "nope", false, false), Err(Error::BadKey)));
+        let err = Vault::unlock_checked(dir.path(), "test passphrase", false, false).err().expect("refused");
+        assert!(matches!(err, Error::InUse(_)), "{err}");
+        assert!(err.to_string().starts_with("This vault is open on another PC (last seen 2 min ago)."));
+        let v = Vault::unlock_checked(dir.path(), "test passphrase", false, true).expect("open anyway");
+        assert!(v.info().unwrap().warnings.is_empty());
+        std::fs::write(dir.path().join("index-DESKTOP-AB12.db"), b"x").unwrap();
+        assert!(v.info().unwrap().warnings[0].contains("index-DESKTOP-AB12.db"));
+    }
 
     #[test]
     fn create_lock_unlock_and_no_plaintext() {

@@ -24,6 +24,9 @@ use workspaces::{AppSettings, Workspace, Workspaces};
 pub struct Session {
     pub vault: Arc<Vault>,
     jobs: Jobs,
+    /// The vault folder's in-use marker (`dossier_core::lease`), renewed every minute and
+    /// removed when the session drops. `None` when the folder is read-only.
+    lease: Option<dossier_core::lease::Guard>,
 }
 
 pub struct AppState {
@@ -68,8 +71,10 @@ impl AppState {
         }
         // Dropping the session stops the worker, closes the index and wipes the keys.
         let old = self.session.write().ok().and_then(|mut s| s.take());
-        if let Some(s) = old {
+        if let Some(mut s) = old {
             s.jobs.stop();
+            // Remove the in-use marker (stops its heartbeat first), still under `transition`.
+            drop(s.lease.take());
             drop(s);
         }
     }
@@ -99,10 +104,12 @@ fn open_session(app: &AppHandle, st: &AppState, vault: Vault) -> Res<VaultInfo> 
         }),
     );
     let info = vault.info().map_err(e)?;
+    // Mark the vault folder as in use before the session becomes visible.
+    let lease = dossier_core::lease::Guard::acquire(vault.dir()).ok();
     if let Ok(mut m) = st.mcp.write() {
         *m = Some(vault.clone());
     }
-    *st.session.write().map_err(e)? = Some(Session { vault, jobs });
+    *st.session.write().map_err(e)? = Some(Session { vault, jobs, lease });
     Ok(info)
 }
 
@@ -160,9 +167,10 @@ async fn vault_create(app: AppHandle, st: State<'_, AppState>, path: String, nam
 }
 
 #[tauri::command]
-async fn vault_unlock(app: AppHandle, st: State<'_, AppState>, path: String, secret: String, recovery: bool) -> Res<VaultInfo> {
+async fn vault_unlock(app: AppHandle, st: State<'_, AppState>, path: String, secret: String, recovery: bool, force: Option<bool>) -> Res<VaultInfo> {
     let p = PathBuf::from(&path);
-    let vault = blocking(move || if recovery { Vault::unlock_with_recovery(&p, &secret) } else { Vault::unlock(&p, &secret) }).await?;
+    // Refuses while another PC holds the vault, unless the user chose "Open anyway" (`force`).
+    let vault = blocking(move || Vault::unlock_checked(&p, &secret, recovery, force.unwrap_or(false))).await?;
     st.workspaces.lock().map_err(e)?.upsert(&path, &vault.name()).map_err(e)?;
     open_session(&app, &st, vault)
 }
