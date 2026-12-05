@@ -6,6 +6,7 @@ import { api, type DocSummary, type PageSummary } from '@/lib/api';
 import { GROUP_TONE, iconByName } from '@/lib/meta';
 import { allDocs, useApp } from '@/lib/store';
 import { setTheme } from '@/lib/theme';
+import { useToast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 import { PASTE_EVENT, readClipboard } from './paste-catcher';
 import { pickFiles } from './sidebar';
@@ -16,6 +17,7 @@ const groupClass = '[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1 
 
 export function CommandPalette({ open, setOpen }: { open: boolean; setOpen(v: boolean): void }) {
   const { go, type, lock } = useApp();
+  const toast = useToast();
   const [q, setQ] = useState('');
   const [hits, setHits] = useState<DocSummary[]>([]);
   const [pageHits, setPageHits] = useState<PageSummary[]>([]);
@@ -124,7 +126,10 @@ export function CommandPalette({ open, setOpen }: { open: boolean; setOpen(v: bo
                     'paste from clipboard',
                     <ClipboardPaste />,
                     'Paste from clipboard…',
-                    () => void readClipboard().then((clip) => clip && window.dispatchEvent(new CustomEvent(PASTE_EVENT, { detail: clip }))),
+                    () =>
+                      void readClipboard().then((clip) =>
+                        clip ? window.dispatchEvent(new CustomEvent(PASTE_EVENT, { detail: clip })) : toast('The clipboard is empty or could not be read. Press Ctrl V in the window instead.', 'error'),
+                      ),
                   ],
                   ['sweep now scan', <RefreshCw />, 'Sweep sources now', () => void api.sweep()],
                   ['light theme', <Sun />, 'Light theme', () => setTheme('light')],

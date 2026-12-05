@@ -47,18 +47,24 @@ export interface BuildInput {
   renderPage(p: PageItem, canvas: HTMLCanvasElement, scale: number): Promise<void>;
 }
 
+/** Text that Helvetica (WinAnsi) can draw. Anything else needs the embedded Thai/Latin font. */
+const latin = (s: string) => /^[\x20-\x7e\xa0-\xff\n]*$/.test(s);
+
 class Drawer {
   private font: PDFFont | null = null;
+  private helvetica: PDFFont | null = null;
   private images = new Map<string, PDFImage>();
   constructor(
     private doc: PDFDocument,
     private assets: Map<string, Asset>,
   ) {}
 
-  private async getFont() {
+  private async getFont(text: string) {
+    if (latin(text)) return (this.helvetica ??= await this.doc.embedFont(StandardFonts.Helvetica));
     if (!this.font) {
       try {
-        this.font = await this.doc.embedFont(await thaiFontBytes(), { subset: true });
+        // Not subset: pdf-lib's fontkit subsetting drops glyphs (saved text showed only some letters).
+        this.font = await this.doc.embedFont(await thaiFontBytes(), { subset: false });
       } catch {
         this.font = await this.doc.embedFont(StandardFonts.Helvetica);
       }
@@ -107,7 +113,7 @@ class Drawer {
           break;
         }
         case 'text': {
-          const font = await this.getFont();
+          const font = await this.getFont(a.text ?? '');
           const size = a.fontSize ?? 12;
           const lines = (a.text ?? '').split('\n');
           lines.forEach((line, i) => {
@@ -168,7 +174,7 @@ export async function buildPdf(input: BuildInput): Promise<Uint8Array> {
     applyForm(mainLib, input.formChanges);
     // Thai and other scripts in field values need a font that has them.
     try {
-      mainLib.getForm().updateFieldAppearances(await mainLib.embedFont(await thaiFontBytes(), { subset: true }));
+      if (!Object.values(input.formChanges).every(latin)) mainLib.getForm().updateFieldAppearances(await mainLib.embedFont(await thaiFontBytes(), { subset: false }));
     } catch {
       /* keep the default appearances */
     }

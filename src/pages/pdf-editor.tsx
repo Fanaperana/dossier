@@ -442,7 +442,7 @@ export function PdfEditor({ id }: { id: string }) {
           {COLORS.map((c) => (
             <button key={c} aria-label={`Colour ${c}`} onClick={() => setColor(c)} className={cn('size-4 rounded-full border border-border', color === c && 'ring-2 ring-signal ring-offset-1 ring-offset-background')} style={{ background: c }} />
           ))}
-          <Select value={fontSize} onChange={(e) => setFontSize(Number(e.target.value))} className="ml-1 h-7 w-[68px] text-[12px]" aria-label="Text size">
+          <Select value={fontSize} onChange={(e) => setFontSize(Number(e.target.value))} className="ml-1 h-7 w-[76px] text-[12px]" aria-label="Text size">
             {[8, 10, 12, 14, 18, 24].map((s) => (
               <option key={s} value={s}>
                 {s} pt
@@ -559,7 +559,14 @@ export function PdfEditor({ id }: { id: string }) {
           setTab={setTab}
           fields={fields}
           values={{ ...formBase, ...state.form }}
-          onValue={setField}
+          onValue={(name, value) => {
+            setField(name, value);
+            // Typing over an AI value replaces it; otherwise the purple suggestion stays on top and the edit is lost.
+            if (suggestions?.[name] !== undefined) {
+              const { [name]: _, ...rest } = suggestions;
+              setSuggestions(Object.keys(rest).length ? rest : null);
+            }
+          }}
           suggestions={suggestions}
           filling={filling}
           onFill={() => void openAi()}

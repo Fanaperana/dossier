@@ -21,12 +21,13 @@ export function bytes(n: number) {
 }
 
 export function folderName(path: string) {
-  return path.split(/[\/]/).filter(Boolean).at(-1) ?? path;
+  return path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
 }
 
 export function shortPath(path: string, parts = 3) {
-  const p = path.split(/[\/]/).filter(Boolean);
-  return p.length <= parts ? path : `…\${p.slice(-parts).join('\')}`;
+  const p = path.split(/[\\/]/).filter(Boolean);
+  const sep = path.includes('\\') ? '\\' : '/';
+  return p.length <= parts ? path : `…${sep}${p.slice(-parts).join(sep)}`;
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];

@@ -5,7 +5,7 @@ import { Button, Dialog, Field, Input, Pill, SectionLabel, Switch, TagPill } fro
 import { api, type AuditEntry, type McpInfo, type Scope, type TokenInfo } from '@/lib/api';
 import { useApp } from '@/lib/store';
 import { useToast } from '@/lib/toast';
-import { cn, day, message, relative } from '@/lib/utils';
+import { cn, day, daysUntil, message, relative } from '@/lib/utils';
 
 function CopyBlock({ label, text }: { label: string; text: string }) {
   const [done, setDone] = useState(false);
@@ -93,7 +93,7 @@ export function DelegationPage() {
                     <div className="flex items-center gap-2 font-medium">
                       {t.name}
                       {t.revoked && <Pill tone="red">Revoked</Pill>}
-                      {!t.revoked && t.expires_at && <span className="text-[11.5px] font-normal text-faint">until {day(t.expires_at)}</span>}
+                      {!t.revoked && t.expires_at && ((daysUntil(t.expires_at) ?? 0) < 0 ? <Pill tone="red">Expired {day(t.expires_at)}</Pill> : <span className="text-[11.5px] font-normal text-faint">until {day(t.expires_at)}</span>)}
                     </div>
                     <div className="mt-1">{scopeView(t.scope)}</div>
                   </div>
@@ -202,7 +202,7 @@ function CreateToken({ onClose, onCreated }: { onClose(): void; onCreated(name: 
           </label>
         </div>
         <Field label="Expires" hint="Leave empty for no end date. You can revoke it at any time.">
-          <Input type="date" value={expires} onChange={(e) => setExpires(e.target.value)} />
+          <Input type="date" min={new Date().toLocaleDateString('sv')} value={expires} onChange={(e) => setExpires(e.target.value)} />
         </Field>
         {everything && <div className="flex items-center gap-2 rounded-md bg-amber-soft px-3 py-2 text-[12.5px] text-amber"><CircleAlert className="size-4" /> No tag or type limit: the agent can see every document.</div>}
         <div className="flex justify-end gap-2 border-t border-border pt-3">

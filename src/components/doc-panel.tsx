@@ -16,12 +16,12 @@ import { canEditAsPdf } from '@/pages/pdf-editor';
 import { openDocxAsPage } from './docx-preview';
 import { Button, Pill, Prop, Textarea, Tip, toneText } from './ui';
 
-/** A value that edits in place, like a Notion property. Commits on Enter or blur. */
-function Editable({ value, placeholder, onSave, type = 'text', mono, list }: { value: string | null; placeholder: string; onSave(v: string): void; type?: 'text' | 'date'; mono?: boolean; list?: string }) {
+/** A value that edits in place, like a Notion property. Commits on Enter or blur; a refused value goes back to the saved one. */
+function Editable({ value, placeholder, onSave, type = 'text', mono, list }: { value: string | null; placeholder: string; onSave(v: string): Promise<boolean>; type?: 'text' | 'date'; mono?: boolean; list?: string }) {
   const [v, setV] = useState(value ?? '');
   useEffect(() => setV(value ?? ''), [value]);
   const commit = () => {
-    if ((value ?? '') !== v) onSave(v);
+    if ((value ?? '') !== v) void onSave(v).then((ok) => ok || setV(value ?? ''));
   };
   return (
     <input
@@ -98,8 +98,10 @@ export function DocPanel({ id, onDeleted }: { id: string; onDeleted?(): void }) 
       await api.apply({ op: 'update_doc', id: doc.id, patch: p });
       setDoc(await api.doc(doc.id));
       refresh();
+      return true;
     } catch (e) {
       toast(message(e), 'error');
+      return false;
     }
   };
   const setTags = async (tags: string[]) => {
@@ -223,8 +225,34 @@ export function DocPanel({ id, onDeleted }: { id: string; onDeleted?(): void }) 
                 <Download />
               </Button>
             </Tip>
+            <Tip label="Delete from the vault…">
+              <Button variant="ghost" size="icon" aria-label="Delete" className={cn('hover:text-red', confirmDelete && 'text-red')} onClick={() => setConfirmDelete(true)}>
+                <Trash2 />
+              </Button>
+            </Tip>
           </div>
         </div>
+
+        {confirmDelete && (
+          <div className="mt-3 flex flex-wrap items-center gap-2 rounded-md bg-red-soft px-3 py-2 text-[12.5px]">
+            <span className="min-w-0 flex-1">Delete from the vault? Your original file is not touched.</span>
+            <Button
+              variant="danger"
+              size="sm"
+              onClick={async () => {
+                await api.apply({ op: 'delete_doc', id: doc.id });
+                refresh();
+                toast('Deleted. Your original file was not touched.');
+                onDeleted ? onDeleted() : go({ name: 'home' });
+              }}
+            >
+              Delete
+            </Button>
+            <Button variant="ghost" size="sm" onClick={() => setConfirmDelete(false)}>
+              Keep
+            </Button>
+          </div>
+        )}
 
         <div className="mt-4 space-y-px">
           <Prop icon={Icon} label="Type">
@@ -248,40 +276,43 @@ export function DocPanel({ id, onDeleted }: { id: string; onDeleted?(): void }) 
                 <option key={c.code} value={c.code}>{c.name}</option>
               ))}
             </datalist>
-            <Editable value={doc.country} placeholder="Issuing country" list="countries" mono onSave={(v) => void patch({ country: v })} />
+            <Editable value={doc.country} placeholder="Issuing country" list="countries" mono onSave={(v) => patch({ country: v })} />
           </Prop>
           <Prop icon={UserRound} label="Holder">
-            <Editable value={doc.holder} placeholder="Person or business" onSave={(v) => void patch({ holder: v })} />
+            <Editable value={doc.holder} placeholder="Person or business" onSave={(v) => patch({ holder: v })} />
           </Prop>
           <Prop icon={Hash} label="Number">
-            <Editable value={doc.doc_number} placeholder="ID, licence or policy number" mono onSave={(v) => void patch({ doc_number: v })} />
+            <Editable value={doc.doc_number} placeholder="ID, licence or policy number" mono onSave={(v) => patch({ doc_number: v })} />
           </Prop>
           <Prop icon={Building2} label="Issuer">
-            <Editable value={doc.issuer} placeholder="Who issued it" onSave={(v) => void patch({ issuer: v })} />
+            <Editable value={doc.issuer} placeholder="Who issued it" onSave={(v) => patch({ issuer: v })} />
           </Prop>
           <Prop icon={CalendarCheck} label="Issued">
-            <Editable type="date" value={doc.issue_date} placeholder="" onSave={(v) => void patch({ issue_date: v })} />
+            <Editable type="date" value={doc.issue_date} placeholder="" onSave={(v) => patch({ issue_date: v })} />
           </Prop>
           <Prop icon={CalendarClock} label="Expires">
-            <Editable type="date" value={doc.expiry_date} placeholder="" onSave={(v) => void patch({ expiry_date: v })} />
+            <Editable type="date" value={doc.expiry_date} placeholder="" onSave={(v) => patch({ expiry_date: v })} />
           </Prop>
           <Prop icon={Tag} label="Tags">
             <TagInput value={doc.tags} onChange={(t) => void setTags(t)} />
           </Prop>
           {Object.entries(doc.fields).map(([k, v]) => (
             <Prop key={k} icon={ScanText} label={k}>
-              <Editable value={v} placeholder="" onSave={(nv) => void patch({ fields: { ...doc.fields, [k]: nv } })} />
-              <button
-                aria-label={`Remove ${k}`}
-                onClick={() => {
-                  const f = { ...doc.fields };
-                  delete f[k];
-                  void patch({ fields: f });
-                }}
-                className="rounded p-1 text-faint opacity-0 hover:bg-hover hover:text-foreground [div:hover>&]:opacity-100"
-              >
-                <X className="size-3" />
-              </button>
+              {/* One row: the value takes the width, the remove button stays beside it. */}
+              <div className="flex min-w-0 flex-1 items-center">
+                <Editable value={v} placeholder="" onSave={(nv) => patch({ fields: { ...doc.fields, [k]: nv } })} />
+                <button
+                  aria-label={`Remove ${k}`}
+                  onClick={() => {
+                    const f = { ...doc.fields };
+                    delete f[k];
+                    void patch({ fields: f });
+                  }}
+                  className="rounded p-1 text-faint opacity-0 hover:bg-hover hover:text-foreground [div:hover>&]:opacity-100"
+                >
+                  <X className="size-3" />
+                </button>
+              </div>
             </Prop>
           ))}
           {newField ? (
@@ -349,32 +380,6 @@ export function DocPanel({ id, onDeleted }: { id: string; onDeleted?(): void }) 
             <History className="size-3.5" /> Versions <span className="text-[11.5px] tabular-nums text-faint">{versionCount}</span>
           </TabButton>
         )}
-        <div className="ml-auto">
-          {confirmDelete ? (
-            <span className="flex items-center gap-1 text-[12px]">
-              Delete from the vault?
-              <Button
-                variant="danger"
-                size="sm"
-                onClick={async () => {
-                  await api.apply({ op: 'delete_doc', id: doc.id });
-                  refresh();
-                  toast('Deleted. Your original file was not touched.');
-                  onDeleted ? onDeleted() : go({ name: 'home' });
-                }}
-              >
-                Delete
-              </Button>
-              <Button variant="ghost" size="sm" onClick={() => setConfirmDelete(false)}>
-                Keep
-              </Button>
-            </span>
-          ) : (
-            <Button variant="ghost" size="sm" className="text-faint hover:text-red" onClick={() => setConfirmDelete(true)}>
-              <Trash2 className="size-3.5" /> Delete
-            </Button>
-          )}
-        </div>
       </div>
       {/* Kept mounted (hidden) so the tab counts load without opening the tabs. */}
       <div className={cn(tab !== 'related' && 'hidden')}>

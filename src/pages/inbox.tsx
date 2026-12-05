@@ -9,6 +9,9 @@ import { useApp } from '@/lib/store';
 import { useToast } from '@/lib/toast';
 import { bytes, cn, day, folderName, message, plural, relative, shortPath } from '@/lib/utils';
 
+/** "Add sure ones" adds files at or above this; the Sure column is green from the same point. */
+const SURE = 0.85;
+
 const TABS: { state: CandidateState; label: string; hint: string }[] = [
   { state: 'pending', label: 'To review', hint: 'Files that look like documents. Add them to the vault or ignore them.' },
   { state: 'not_doc', label: 'Skipped', hint: 'Photos and screenshots that are not documents. Add one by hand if the AI was wrong.' },
@@ -130,7 +133,7 @@ export function InboxPage() {
         render: (c) =>
           c.guess ? (
             <Tip label={c.guess.source === 'ai' ? 'How sure the local AI is' : 'From keywords only (AI was off or failed)'}>
-              <span className={cn('tabular-nums', c.guess.confidence >= 0.8 ? 'text-green' : c.guess.confidence >= 0.5 ? 'text-amber' : 'text-red')}>{Math.round(c.guess.confidence * 100)}%</span>
+              <span className={cn('tabular-nums', c.guess.confidence >= SURE ? 'text-green' : c.guess.confidence >= 0.5 ? 'text-amber' : 'text-red')}>{Math.round(c.guess.confidence * 100)}%</span>
             </Tip>
           ) : (
             <span className="text-faint">—</span>
@@ -157,6 +160,7 @@ export function InboxPage() {
   );
 
   const current = rows?.find((r) => r.id === peek);
+  const sure = rows?.filter((r) => (r.guess?.confidence ?? 0) >= SURE) ?? [];
   const tabInfo = TABS.find((t) => t.state === tab)!;
   const working = progress && progress.phase !== 'idle' && progress.phase !== 'paused';
 
@@ -208,10 +212,10 @@ export function InboxPage() {
                     <FolderOpen /> Sources
                   </Button>
                 )}
-                {tab === 'pending' && rows && rows.length > 0 && (
-                  <Tip label="Add every file the AI is at least 85% sure about">
-                    <Button size="md" variant="primary" disabled={busy} onClick={() => void act(rows.filter((r) => (r.guess?.confidence ?? 0) >= 0.85).map((r) => r.id), 'import')}>
-                      <Check /> Add sure ones ({rows.filter((r) => (r.guess?.confidence ?? 0) >= 0.85).length})
+                {tab === 'pending' && sure.length > 0 && (
+                  <Tip label={`Add every file the AI is at least ${SURE * 100}% sure about`}>
+                    <Button size="md" variant="primary" disabled={busy} onClick={() => void act(sure.map((r) => r.id), 'import')}>
+                      <Check /> Add sure ones ({sure.length})
                     </Button>
                   </Tip>
                 )}
@@ -219,7 +223,7 @@ export function InboxPage() {
             )}
           </div>
         </header>
-        <nav className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-border px-6">
+        <nav className="flex shrink-0 items-center gap-1 overflow-x-auto overflow-y-hidden border-b border-border px-6">
           {TABS.map((t) => (
             <button
               key={t.state}

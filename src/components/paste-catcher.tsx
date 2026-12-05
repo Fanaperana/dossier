@@ -1,5 +1,5 @@
 import { ClipboardPaste, FilePlus2, FileText, Files, Link2, LoaderCircle, NotebookText, Sparkles, FolderLock } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api, type ClipIdea, type PageSummary } from '@/lib/api';
 import { clipboardFiles, importFiles, nameFor, parseLinks } from '@/lib/clipboard';
 import { useApp } from '@/lib/store';
@@ -141,6 +141,8 @@ function TextDialog({ text, onClose }: { text: string; onClose(): void }) {
   const [pages, setPages] = useState<PageSummary[]>([]);
   const [target, setTarget] = useState<PageSummary | null>(null);
   const [busy, setBusy] = useState(false);
+  // What the user already changed; a late AI suggestion must not overwrite it.
+  const touched = useRef({ action: false, title: false, tags: false });
 
   useEffect(() => {
     if (links.length) return;
@@ -148,9 +150,9 @@ function TextDialog({ text, onClose }: { text: string; onClose(): void }) {
     void api.clipIdea(text).then((i) => {
       if (!live) return;
       setIdea(i);
-      setTitle(i.title);
-      setTags(i.tags);
-      setAction(i.kind === 'snippet' ? 'append' : i.kind === 'document' ? 'document' : 'page');
+      if (!touched.current.title) setTitle(i.title);
+      if (!touched.current.tags) setTags(i.tags);
+      if (!touched.current.action) setAction(i.kind === 'snippet' ? 'append' : i.kind === 'document' ? 'document' : 'page');
     });
     return () => {
       live = false;
@@ -213,7 +215,12 @@ function TextDialog({ text, onClose }: { text: string; onClose(): void }) {
   const choice = (a: Action, icon: typeof NotebookText, label: string, hint: string) => {
     const Icon = icon;
     return (
-      <button onClick={() => setAction(a)} className={cn('flex flex-1 flex-col items-start gap-1 rounded-md border p-2.5 text-left', action === a ? 'border-signal bg-signal-soft' : 'border-border hover:bg-hover')}>
+      <button
+        onClick={() => {
+          touched.current.action = true;
+          setAction(a);
+        }}
+        className={cn('flex flex-1 flex-col items-start gap-1 rounded-md border p-2.5 text-left', action === a ? 'border-signal bg-signal-soft' : 'border-border hover:bg-hover')}>
         <span className="flex items-center gap-1.5 text-[13px] font-medium">
           <Icon className="size-4" /> {label}
           {idea && ((idea.kind === 'note' && a === 'page') || (idea.kind === 'snippet' && a === 'append') || (idea.kind === 'document' && a === 'document')) && <Pill tone="purple" icon={Sparkles}>AI pick</Pill>}
@@ -246,12 +253,24 @@ function TextDialog({ text, onClose }: { text: string; onClose(): void }) {
           </Field>
         ) : (
           <Field label="Title">
-            <Input value={title} onChange={(e) => setTitle(e.target.value)} />
+            <Input
+              value={title}
+              onChange={(e) => {
+                touched.current.title = true;
+                setTitle(e.target.value);
+              }}
+            />
           </Field>
         )}
         <Field label="Tags">
           <div className="rounded-md border border-input bg-card px-1">
-            <TagInput value={tags} onChange={setTags} />
+            <TagInput
+              value={tags}
+              onChange={(t) => {
+                touched.current.tags = true;
+                setTags(t);
+              }}
+            />
           </div>
         </Field>
         <div className="flex items-center justify-end gap-2 border-t border-border pt-3">

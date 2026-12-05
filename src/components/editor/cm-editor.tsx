@@ -27,7 +27,6 @@ const highlight = HighlightStyle.define([
   { tag: t.url, color: 'var(--faint)' },
   { tag: t.monospace, fontFamily: 'var(--font-mono)', fontSize: '0.86em', color: 'var(--red)' },
   { tag: [t.processingInstruction, t.contentSeparator], color: 'var(--faint)' },
-  { tag: t.list, color: 'var(--faint)' },
   { tag: [t.keyword, t.operatorKeyword], color: 'var(--purple)' },
   { tag: [t.string, t.special(t.string)], color: 'var(--green)' },
   { tag: [t.number, t.bool, t.null, t.atom], color: 'var(--blue)' },
@@ -356,13 +355,15 @@ export const PageCodeEditor = forwardRef<PageCodeEditorHandle, PageCodeEditorPro
   latest.current = props;
   const [hover, setHover] = useState<{ kind: LinkKind; id: string; rect: DOMRect } | null>(null);
   const hideTimer = useRef<number | null>(null);
+  // Before the user has put the cursor anywhere it sits at 0: AI text then goes at the end, not above the page.
+  const placed = useRef(false);
 
   useImperativeHandle(ref, () => ({
     focus: () => view.current?.focus(),
     insert: (text) => {
       const v = view.current;
       if (!v) return;
-      const r = v.state.selection.main;
+      const r = placed.current ? v.state.selection.main : { from: v.state.doc.length, to: v.state.doc.length };
       v.dispatch({ changes: { from: r.from, to: r.to, insert: text }, selection: { anchor: r.from + text.length }, scrollIntoView: true });
       v.focus();
     },
@@ -410,6 +411,10 @@ export const PageCodeEditor = forwardRef<PageCodeEditorHandle, PageCodeEditorPro
         ...defaultKeymap,
       ]),
       EditorView.domEventHandlers({
+        focus() {
+          placed.current = true;
+          return false;
+        },
         mousedown(e) {
           const chip = (e.target as HTMLElement).closest<HTMLElement>('.pg-chip');
           if (!chip?.dataset.id) return false;

@@ -21,7 +21,15 @@ export class ErrorBoundary extends Component<{ children: ReactNode; onHome(): vo
         <CircleAlert className="size-8 text-red" strokeWidth={1.5} />
         <div className="text-[14px] font-medium">This screen hit an error</div>
         <pre className="max-w-xl whitespace-pre-wrap rounded-md bg-muted p-3 text-left font-mono text-[11.5px] text-muted-foreground">{this.state.error.message}</pre>
-        <Button onClick={this.props.onHome}>Go home</Button>
+        <Button
+          onClick={() => {
+            // Also when the broken screen is Home itself: the route does not change then.
+            this.setState({ error: null });
+            this.props.onHome();
+          }}
+        >
+          Go home
+        </Button>
       </div>
     );
   }

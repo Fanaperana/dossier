@@ -135,7 +135,7 @@ export function HomePage() {
               <Stat icon={CalendarX2} label="Expired" value={facets.expired} tone="text-red" onClick={() => go({ name: 'docs', filter: { status: 'expired' }, title: 'Expired' })} />
             </div>
 
-            <div className="mt-8 grid grid-cols-[1.2fr_1fr] gap-6">
+            <div className="mt-8 grid grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] gap-6">
               <div>
                 <SectionLabel>Needs attention</SectionLabel>
                 {attention.length === 0 ? (
@@ -151,7 +151,7 @@ export function HomePage() {
                         <button key={d.id} onClick={() => go({ name: 'docs', filter: {}, title: 'All documents', peek: d.id })} className="flex h-9 w-full items-center gap-2 border-b border-border/70 px-3 text-left text-[13px] last:border-0 hover:bg-hover">
                           <s.icon className={cn('size-4 shrink-0', toneText[s.tone])} />
                           <span className="min-w-0 flex-1 truncate">{d.title}</span>
-                          <span className="text-[12px] text-faint">{day(d.expiry_date)}</span>
+                          <span className="shrink-0 text-[12px] text-faint">{day(d.expiry_date)}</span>
                           <Pill tone={s.tone}>{untilText(n)}</Pill>
                         </button>
                       );

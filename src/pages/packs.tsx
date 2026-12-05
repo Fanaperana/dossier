@@ -1,5 +1,5 @@
 import { save } from '@tauri-apps/plugin-dialog';
-import { CalendarClock, CircleCheck, CircleDashed, CircleX, Copy, FileArchive, FileText, Package, Pencil, Plus, Trash2, TriangleAlert, X } from 'lucide-react';
+import { CalendarClock, ChevronsUpDown, CircleCheck, CircleDashed, CircleX, Copy, FileArchive, FileText, Package, Pencil, Plus, Trash2, TriangleAlert, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { DocHover } from '@/components/hover-preview';
 import { Button, Dialog, Empty, Field, Input, Pill, Select, Switch, Tip, toneText } from '@/components/ui';
@@ -174,7 +174,7 @@ function ItemRow({ check: i, onPick, onOpen }: { check: ItemCheck; onPick(doc: s
         {i.item.note && <div className="mt-0.5 text-[12px] text-muted-foreground">{i.item.note}</div>}
         {i.problem && <div className={cn('mt-1 text-[12px]', toneText[s.tone])}>{i.problem}</div>}
       </div>
-      <div className="w-[300px] shrink-0">
+      <div className="w-[42%] max-w-[300px] shrink-0">
         {d ? (
           <div className="flex items-center gap-2 rounded-md border border-border bg-card px-2 py-1.5">
             <Icon className={cn('size-4 shrink-0', toneText[GROUP_TONE[t?.group ?? 'Other'] ?? 'gray'])} />
@@ -185,13 +185,16 @@ function ItemRow({ check: i, onPick, onOpen }: { check: ItemCheck; onPick(doc: s
             </button>
             </DocHover>
             {i.options.length > 1 && (
-              <Select value={d.id} onChange={(e) => onPick(e.target.value)} className="h-6 w-6 border-none bg-transparent p-0 text-transparent shadow-none" aria-label="Choose another document" title="Choose another document">
-                {i.options.map((o) => (
-                  <option key={o.id} value={o.id} className="text-foreground">
-                    {o.title}
-                  </option>
-                ))}
-              </Select>
+              <span className="relative flex size-6 shrink-0 items-center justify-center rounded text-faint hover:bg-hover hover:text-foreground" title="Choose another document">
+                <ChevronsUpDown className="size-3.5" />
+                <select value={d.id} onChange={(e) => onPick(e.target.value)} className="absolute inset-0 cursor-pointer opacity-0" aria-label="Choose another document">
+                  {i.options.map((o) => (
+                    <option key={o.id} value={o.id}>
+                      {o.title}
+                    </option>
+                  ))}
+                </select>
+              </span>
             )}
             {i.picked_by_user && (
               <Tip label="Let Dossier choose again">
@@ -213,11 +216,12 @@ function PackEditor({ pack, onClose, onSaved, onDeleted }: { pack: Pack; onClose
   const { meta, refresh } = useApp();
   const toast = useToast();
   const [p, setP] = useState<Pack>(pack);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const set = (i: number, patch: Partial<PackItem>) => setP({ ...p, items: p.items.map((it, j) => (j === i ? { ...it, ...patch } : it)) });
   const groups = [...new Set(meta.doc_types.map((t) => t.group))];
-  const save_ = async () => {
+  const save_ = async (pack: Pack = p) => {
     try {
-      const out = await api.apply({ op: 'save_pack', pack: p });
+      const out = await api.apply({ op: 'save_pack', pack });
       refresh();
       onSaved(String(out.id));
     } catch (e) {
@@ -294,16 +298,21 @@ function PackEditor({ pack, onClose, onSaved, onDeleted }: { pack: Pack; onClose
             <Button
               variant="danger"
               onClick={async () => {
-                await api.apply({ op: 'delete_pack', id: pack.id });
-                refresh();
-                onDeleted();
+                if (!confirmDelete) return setConfirmDelete(true);
+                try {
+                  await api.apply({ op: 'delete_pack', id: pack.id });
+                  refresh();
+                  onDeleted();
+                } catch (e) {
+                  toast(message(e), 'error');
+                }
               }}
             >
-              <Trash2 /> Delete pack
+              <Trash2 /> {confirmDelete ? 'Delete for good?' : 'Delete pack'}
             </Button>
           )}
           {pack.id && (
-            <Button onClick={() => setP({ ...p, id: '', name: `${p.name} (copy)`, builtin: false })}>
+            <Button disabled={!p.name.trim() || p.items.some((it) => !it.label.trim())} onClick={() => void save_({ ...p, id: '', name: `${p.name.trim()} (copy)`, builtin: false })}>
               <Copy /> Save as a copy
             </Button>
           )}

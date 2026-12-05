@@ -85,9 +85,15 @@ export function SettingsPage() {
       void check();
     } catch (e) {
       toast(message(e), 'error');
+      void api.settings().then((s) => setAi(s.ai));
     }
   };
   const saveApp = async (next: AppSettings) => {
+    if (!Number.isInteger(next.mcp_port) || next.mcp_port < 1024 || next.mcp_port > 65535) {
+      toast('The port must be a whole number from 1024 to 65535.', 'error');
+      void api.settings().then((s) => setApp(s.app));
+      return;
+    }
     setApp(next);
     try {
       await api.setApp(next);
@@ -122,7 +128,7 @@ export function SettingsPage() {
               <Field key={key} label={label} hint={hint}>
                 <div className="flex items-center gap-2">
                   <Input list="ollama-models" value={ai[key]} onChange={(e) => setAi({ ...ai, [key]: e.target.value })} onBlur={() => void saveAi(ai)} className="w-56 font-mono" />
-                  <ModelState ok={ok} name={ai[key]} />
+                  <ModelState ok={status?.reachable ? ok : undefined} name={ai[key]} />
                 </div>
               </Field>
             ))}
@@ -224,7 +230,7 @@ export function SettingsPage() {
               <Switch checked={app.mcp_enabled} onChange={(v) => void saveApp({ ...app, mcp_enabled: v })} label="MCP server" />
             </Row>
             <Row label="Port" hint="On 127.0.0.1 only.">
-              <Input type="number" value={app.mcp_port} onChange={(e) => setApp({ ...app, mcp_port: Number(e.target.value) })} onBlur={() => void saveApp(app)} className="w-28" />
+              <Input type="number" min={1024} max={65535} value={app.mcp_port} onChange={(e) => setApp({ ...app, mcp_port: Number(e.target.value) })} onBlur={() => void saveApp(app)} className="w-28" />
             </Row>
           </Card>
         )}
@@ -308,6 +314,7 @@ export function ActivityPage() {
             <span className="truncate px-2 text-faint">{r.detail ?? ''}</span>
           </div>
         ))}
+        {rows.length === 0 && <div className="py-6 text-center text-[13px] text-muted-foreground">Nothing yet. Changes, exports and agent requests show up here.</div>}
       </div>
     </div>
   );

@@ -86,6 +86,8 @@ export function PageEditor({ id }: { id: string }) {
   const current = useRef<Page | null>(null);
   const timer = useRef<number | null>(null);
   const saving = useRef<Promise<void> | null>(null);
+  // Only a changed page is saved: opening a link or the read view must not bump "Edited".
+  const dirty = useRef(false);
 
   useEffect(() => {
     let live = true;
@@ -109,7 +111,8 @@ export function PageEditor({ id }: { id: string }) {
       timer.current = null;
     }
     const p = current.current;
-    if (!p) return;
+    if (!p || !dirty.current) return;
+    dirty.current = false;
     await saving.current;
     setState('saving');
     const run = (async () => {
@@ -120,6 +123,7 @@ export function PageEditor({ id }: { id: string }) {
         setRelatedTick((n) => n + 1);
         refresh();
       } catch (e) {
+        dirty.current = true;
         setState('error');
         toast(message(e), 'error');
       }
@@ -134,6 +138,7 @@ export function PageEditor({ id }: { id: string }) {
       if (!p) return;
       const next = { ...p, ...patch };
       current.current = next;
+      dirty.current = true;
       setPage(next);
       setState('dirty');
       if (timer.current) window.clearTimeout(timer.current);
@@ -433,6 +438,7 @@ export function PagesList({ tag }: { tag?: string }) {
     };
   }, [tag, version]);
 
+  const pageTags = [...new Set((pages ?? []).flatMap((p) => p.tags))].sort();
   const create = async () => {
     try {
       const out = await api.apply({ op: 'save_page', page: { id: '', title: 'Untitled', icon: '', body: '', tags: tag ? [tag] : [], starred: false } });
@@ -457,6 +463,14 @@ export function PagesList({ tag }: { tag?: string }) {
           <Plus /> New page
         </Button>
       </header>
+      {!tag && pageTags.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5 border-b border-border px-6 py-2 text-[12px] text-muted-foreground">
+          Tags:
+          {pageTags.map((t) => (
+            <TagPill key={t} tag={t} onClick={() => go({ name: 'pages', tag: t })} />
+          ))}
+        </div>
+      )}
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
         {pages === null ? (
           <div className="flex items-center gap-2 text-[13px] text-muted-foreground">
@@ -476,8 +490,8 @@ export function PagesList({ tag }: { tag?: string }) {
                     <span className="min-w-0 flex-1 truncate text-[13.5px] font-medium">{p.title}</span>
                     {p.starred && <Star className="size-3.5 shrink-0 fill-amber text-amber" />}
                   </div>
-                  <p className="mt-2 line-clamp-3 flex-1 text-[12.5px] leading-relaxed text-muted-foreground">{p.excerpt || <span className="text-faint">Empty page</span>}</p>
-                  <div className="mt-2 flex items-center gap-1 overflow-hidden">
+                  <p className="mt-2 line-clamp-3 text-[12.5px] leading-relaxed text-muted-foreground">{p.excerpt || <span className="text-faint">Empty page</span>}</p>
+                  <div className="mt-auto flex items-center gap-1 overflow-hidden pt-2">
                     {p.tags.slice(0, 3).map((t) => (
                       <TagPill key={t} tag={t} />
                     ))}

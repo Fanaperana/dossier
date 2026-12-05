@@ -15,10 +15,12 @@ const MAX_PAGES = 30;
 export function DocPreview({ id, ext, text, className, src, viewSrc }: { id: string; ext: string; text?: string; className?: string; src: string; viewSrc?: string }) {
   const [zoom, setZoom] = useState(1);
   const [turn, setTurn] = useState(0);
+  const [broken, setBroken] = useState(false);
   const image = WEB_IMAGES.includes(ext) || ['heic', 'heif', 'tif', 'tiff'].includes(ext);
   useEffect(() => {
     setZoom(1);
     setTurn(0);
+    setBroken(false);
   }, [id]);
   if (ext === 'docx') return <DocxPreview src={src} />;
   if (!image && ext !== 'pdf') {
@@ -49,9 +51,12 @@ export function DocPreview({ id, ext, text, className, src, viewSrc }: { id: str
         </div>
       </div>
       <div className="-mt-10 px-4 pb-6 pt-2">
-        {image ? (
+        {image && broken ? (
+          <div className="py-10 text-center text-[13px] text-red">This image cannot be shown. The file may be damaged.</div>
+        ) : image ? (
           <div className="flex justify-center overflow-auto">
             <img
+              onError={() => setBroken(true)}
               src={WEB_IMAGES.includes(ext) ? src : viewSrc ?? src}
               alt="Document"
               style={{ width: `${zoom * 100}%`, transform: `rotate(${turn}deg)` }}
