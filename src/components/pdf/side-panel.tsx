@@ -16,6 +16,8 @@ export interface SidePanelProps {
   values: Record<string, string>;
   onValue(name: string, value: string): void;
   suggestions: Record<string, string> | null;
+  /** Counts for the last AI fill: fixed when it ran, plus how many values were applied since. */
+  ai: { suggested: number; accepted: number } | null;
   filling: boolean;
   onFill(): void;
   onAccept(names: string[]): void;
@@ -80,12 +82,13 @@ function FormTab(p: SidePanelProps) {
       <Button variant="primary" className="w-full" disabled={p.filling} onClick={p.onFill}>
         {p.filling ? <LoaderCircle className="animate-spin" /> : <Sparkles />} Fill from my vault
       </Button>
-      {sugg && (
+      {p.ai && (
         <div className="rounded-md border border-purple/40 bg-purple-soft p-2 text-[12px]">
           <div className="flex items-center gap-1.5 font-medium text-purple">
-            <Sparkles className="size-3.5" /> AI filled {Object.keys(sugg).length} of {p.fields.length} fields
+            <Sparkles className="size-3.5" /> AI suggested {p.ai.suggested} of {p.fields.length} · {p.ai.accepted} accepted
           </div>
-          <div className="mt-0.5 text-muted-foreground">Check the purple values, then apply them.</div>
+          <div className="mt-0.5 text-muted-foreground">{sugg ? 'Check the purple values, then apply them.' : 'No suggestions left to check.'}</div>
+          {sugg && (
           <div className="mt-2 flex gap-1.5">
             <Button size="sm" variant="primary" onClick={() => p.onAccept(Object.keys(sugg))}>
               <Check /> Apply all
@@ -94,6 +97,7 @@ function FormTab(p: SidePanelProps) {
               <X /> Discard
             </Button>
           </div>
+          )}
         </div>
       )}
       <Input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Filter fields" className="h-7" />

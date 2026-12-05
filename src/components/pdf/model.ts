@@ -124,6 +124,17 @@ export function annotBounds(a: Annotation) {
   return { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) };
 }
 
+/**
+ * Resize an ink drawing to a new box size: every stroke point scales from the top-left corner,
+ * so the saved file (which draws `points`) matches the box. A flat side (a straight line) stays flat.
+ */
+export function scaleInk(a: Annotation, w: number, h: number): Annotation {
+  const sx = a.w > 0 ? w / a.w : 1;
+  const sy = a.h > 0 ? h / a.h : 1;
+  const points = (a.points ?? []).map(([x, y]) => [a.x + (x - a.x) * sx, a.y + (y - a.y) * sy] as [number, number]);
+  return { ...a, points, w: a.w > 0 ? w : 0, h: a.h > 0 ? h : 0 };
+}
+
 /** Counter-rotation so new text and images read upright on a rotated page. */
 export function uprightFor(p: PageItem): Rotation {
   return ((360 - p.rotation) % 360) as Rotation;
