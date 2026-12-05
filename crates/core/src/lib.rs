@@ -29,6 +29,8 @@ pub mod search;
 pub mod tokens;
 pub mod vault;
 pub mod watch;
+#[cfg(test)]
+mod properties;
 #[cfg(windows)]
 pub mod winrt;
 
@@ -50,53 +52,8 @@ pub fn today() -> Date {
 /// Parse the date formats found on documents. Buddhist-era years (Thailand, e.g. 2567) are
 /// converted to the Gregorian year. Ambiguous `01/02/2030` is read as day/month.
 pub fn parse_date(s: &str) -> Option<Date> {
-    let s = s.trim().trim_end_matches('.');
-    if s.is_empty() {
-        return None;
-    }
-    let cleaned: String = s.chars().map(|c| if c == ',' { ' ' } else { c }).collect();
-    let parts: Vec<&str> = cleaned.split(|c: char| c == '-' || c == '/' || c == '.' || c.is_whitespace()).filter(|p| !p.is_empty()).collect();
-    if parts.len() != 3 {
-        return None;
-    }
-    let num = |p: &str| p.parse::<i32>().ok();
-    let (y, m, d) = if parts[0].len() == 4 {
-        (num(parts[0])?, month_of(parts[1])?, num(parts[2])?)
-    } else if parts[2].len() == 4 {
-        let y = num(parts[2])?;
-        match (num(parts[0]), num(parts[1]), month_of(parts[0]), month_of(parts[1])) {
-            // "JAN 01 2030"
-            (None, Some(d), Some(m), _) => (y, m, d),
-            // "01 JAN 2030"
-            (Some(d), None, _, Some(m)) => (y, m, d),
-            (Some(a), Some(b), _, _) => {
-                if a > 12 {
-                    (y, b as u8, a)
-                } else if b > 12 {
-                    (y, a as u8, b)
-                } else {
-                    (y, b as u8, a)
-                }
-            }
-            _ => return None,
-        }
-    } else {
-        return None;
-    };
-    let y = if y > 2400 { y - 543 } else { y };
-    if !(1900..=2200).contains(&y) {
-        return None;
-    }
-    Date::from_calendar_date(y, Month::try_from(m).ok()?, u8::try_from(d).ok()?).ok()
-}
-
-fn month_of(p: &str) -> Option<u8> {
-    if let Ok(n) = p.parse::<u8>() {
-        return (1..=12).contains(&n).then_some(n);
-    }
-    const NAMES: [&str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
-    let l = p.to_lowercase();
-    NAMES.iter().position(|n| l.starts_with(n)).map(|i| i as u8 + 1)
+    let d = dossier_pure::dates::parse(s)?;
+    Date::from_calendar_date(d.year, Month::try_from(d.month).ok()?, d.day).ok()
 }
 
 #[cfg(test)]

@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+dossier-pure = { path = "../pure" }
 argon2 = "0.5.3"
 base64 = "0.23.1"
 blake3 = "1.8.9"
@@ -30,4 +31,5 @@ zip = "9.9.0"
 windows = { version = "0.62.2", features = ["Media_Ocr", "Graphics_Imaging", "Storage_Streams", "Data_Pdf", "Foundation", "Foundation_Collections", "Globalization", "Storage", "Win32_System_WinRT"] }
 
 [dev-dependencies]
+proptest = "1"
 tempfile = "3.27.0"

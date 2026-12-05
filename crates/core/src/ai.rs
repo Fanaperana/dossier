@@ -49,9 +49,7 @@ pub struct Ai {
 
 /// Is this URL on the local machine? Only loopback hosts are accepted.
 pub fn is_loopback(url: &str) -> bool {
-    let rest = url.strip_prefix("http://").unwrap_or("");
-    let host = rest.split(['/', ':']).next().unwrap_or("");
-    matches!(host, "127.0.0.1" | "localhost" | "[::1]")
+    dossier_pure::net::is_loopback(url)
 }
 
 impl Ai {

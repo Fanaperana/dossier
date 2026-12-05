@@ -58,25 +58,7 @@ pub struct Link {
 
 /// All `[[file:..]]` and `[[page:..]]` targets in a body, in order, without repeats.
 pub fn parse_links(body: &str) -> Vec<Link> {
-    let mut out: Vec<Link> = Vec::new();
-    let mut rest = body;
-    while let Some(start) = rest.find("[[") {
-        let after = &rest[start + 2..];
-        let Some(end) = after.find("]]") else { break };
-        let inner = &after[..end];
-        if let Some((kind, target)) = inner.split_once(':') {
-            let id = target.split('|').next().unwrap_or("").trim();
-            let kind = kind.trim();
-            if (kind == "file" || kind == "page") && !id.is_empty() && !id.contains(char::is_whitespace) {
-                let l = Link { kind: kind.into(), id: id.into() };
-                if !out.contains(&l) {
-                    out.push(l);
-                }
-            }
-        }
-        rest = &after[end + 2..];
-    }
-    out
+    dossier_pure::links::parse(body).into_iter().map(|l| Link { kind: l.kind, id: l.id }).collect()
 }
 
 /// Plain text of a body for search and excerpts: link labels kept, markup dropped.

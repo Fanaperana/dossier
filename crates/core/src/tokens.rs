@@ -29,7 +29,7 @@ pub struct Scope {
 
 impl Scope {
     pub fn allows(&self, d: &DocSummary) -> bool {
-        (self.tags_any.is_empty() || d.tags.iter().any(|t| self.tags_any.contains(t))) && (self.types_any.is_empty() || self.types_any.contains(&d.doc_type))
+        dossier_pure::scope::allows(&self.tags_any, &self.types_any, &d.tags, &d.doc_type)
     }
 
     pub fn is_everything(&self) -> bool {

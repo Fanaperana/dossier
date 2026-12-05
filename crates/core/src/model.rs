@@ -18,14 +18,12 @@ pub enum Status {
 
 impl Status {
     pub fn of(expiry: Option<&str>, today: time::Date) -> Status {
-        let Some(d) = expiry.and_then(crate::parse_date) else { return Status::NoExpiry };
-        let days = (d - today).whole_days();
-        if days < 0 {
-            Status::Expired
-        } else if days <= EXPIRING_DAYS {
-            Status::Expiring
-        } else {
-            Status::Valid
+        let days = expiry.and_then(crate::parse_date).map(|d| (d - today).whole_days());
+        match dossier_pure::status::of_days(days) {
+            dossier_pure::status::Status::Expired => Status::Expired,
+            dossier_pure::status::Status::Expiring => Status::Expiring,
+            dossier_pure::status::Status::Valid => Status::Valid,
+            dossier_pure::status::Status::NoExpiry => Status::NoExpiry,
         }
     }
 
