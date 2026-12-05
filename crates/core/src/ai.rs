@@ -144,7 +144,7 @@ impl Ai {
     /// A call that can be cancelled: the HTTP request runs on a helper thread and this one
     /// checks the cancel flag every 100 ms. A cancelled request is left to finish on its own
     /// (within [`TIMEOUT`]); it holds only its request, not the vault or its keys.
-    fn post(&self, path: &str, body: &Value) -> Result<Value> {
+    pub(crate) fn post(&self, path: &str, body: &Value) -> Result<Value> {
         let Some(cancel) = &self.cancel else { return self.post_now(path, body) };
         if cancel.load(Ordering::SeqCst) {
             return Err(Error::Ai(CANCELLED.into()));

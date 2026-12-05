@@ -59,23 +59,16 @@ pub fn needs_password(bytes: &[u8]) -> bool {
     if !bytes.starts_with(b"%PDF") || password_for(bytes).is_some() {
         return false;
     }
-    #[cfg(windows)]
-    {
-        matches!(crate::winrt::render_pdf(bytes, 64, 0), Err(Error::NeedsPassword))
+    if crate::platform::pdfium_available() || cfg!(windows) {
+        return matches!(crate::platform::pdf_page_count(bytes, None), Err(Error::NeedsPassword));
     }
-    #[cfg(not(windows))]
-    {
-        lopdf::Document::load_mem(bytes).is_ok_and(|d| d.is_encrypted()) && pdf_extract::extract_text_from_mem(bytes).is_err()
-    }
+    lopdf::Document::load_mem(bytes).is_ok_and(|d| d.is_encrypted()) && pdf_extract::extract_text_from_mem(bytes).is_err()
 }
 
-#[cfg(windows)]
 fn open_with(bytes: &[u8], password: &str) -> Result<()> {
-    crate::winrt::render_pdf_with(bytes, Some(password), 64, 0).map(|_| ())
-}
-
-#[cfg(not(windows))]
-fn open_with(bytes: &[u8], password: &str) -> Result<()> {
+    if crate::platform::pdfium_available() || cfg!(windows) {
+        return crate::platform::pdf_page_count(bytes, Some(password)).map(|_| ());
+    }
     pdf_extract::extract_text_from_mem_encrypted(bytes, password).map(|_| ()).map_err(|_| Error::WrongPassword)
 }
 

@@ -26,6 +26,7 @@ pub mod locked_pdf;
 pub mod model;
 pub mod packs;
 pub mod pages;
+pub mod platform;
 pub mod rotate;
 pub mod scan;
 pub mod search;
@@ -34,8 +35,6 @@ pub mod vault;
 pub mod watch;
 #[cfg(test)]
 mod properties;
-#[cfg(windows)]
-pub mod winrt;
 
 pub use error::{Error, Result};
 pub use vault::Vault;

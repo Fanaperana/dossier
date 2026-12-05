@@ -3,6 +3,7 @@
 use std::io::Read;
 
 use crate::error::{Error, Result};
+use crate::platform;
 
 pub const IMAGE_EXTS: &[&str] = &["jpg", "jpeg", "png", "heic", "heif", "tif", "tiff", "bmp", "webp", "gif"];
 pub const PDF_EXTS: &[&str] = &["pdf"];
@@ -74,11 +75,9 @@ pub fn extract(bytes: &[u8], ext: &str) -> Result<Extracted> {
     }
 }
 
-#[cfg(windows)]
 fn image(bytes: &[u8], ext: &str) -> Result<Extracted> {
-    use crate::winrt;
-    let img = winrt::decode(bytes)?;
-    let mut text = winrt::ocr(&img.bitmap(OCR_PX)?)?;
+    let img = platform::decode_image(bytes)?;
+    let mut text = platform::ocr(&img.bitmap(OCR_PX)?, &[])?.text;
     // A page photographed sideways or upside down (no EXIF tag, or a wrong one) reads as
     // fragments: try the other three ways up and keep the one that reads as words.
     let mut turns = 0;
@@ -97,18 +96,15 @@ fn image(bytes: &[u8], ext: &str) -> Result<Extracted> {
 }
 
 /// Longest side for the quick orientation passes.
-#[cfg(windows)]
 const PROBE_PX: u32 = 1600;
 
 /// The quarter turn (1-3) that reads clearly better than the image as it is (`upright` is the
 /// word score of its OCR text), with its full OCR text. Windows OCR still reads some upside-down
 /// text (about 60% of the words), so the margin is a ratio, not a floor.
-#[cfg(windows)]
-fn best_turn(img: &crate::winrt::Image, upright: usize) -> Result<Option<(u8, String)>> {
-    use crate::winrt;
+fn best_turn(img: &platform::Image, upright: usize) -> Result<Option<(u8, String)>> {
     let mut best = (0u8, upright);
     for t in 1..4u8 {
-        let s = word_score(&winrt::ocr_quick(&img.bitmap_turned(PROBE_PX, t)?)?);
+        let s = word_score(&platform::ocr_quick(&img.bitmap_turned(PROBE_PX, t)?)?.text);
         if s > best.1 {
             best = (t, s);
         }
@@ -116,24 +112,14 @@ fn best_turn(img: &crate::winrt::Image, upright: usize) -> Result<Option<(u8, St
     if best.0 == 0 || (best.1 as f64) < upright as f64 * 1.3 + 10.0 {
         return Ok(None);
     }
-    let text = winrt::ocr(&img.bitmap_turned(OCR_PX, best.0)?)?;
+    let text = platform::ocr(&img.bitmap_turned(OCR_PX, best.0)?, &[])?.text;
     Ok((word_score(&text) > upright).then_some((best.0, text)))
 }
 
 /// Letters in word-like tokens (3 or more letters or digits). Text read from a turned page is
 /// mostly short fragments and stray marks, so this tells an upright page from a turned one.
-#[cfg_attr(not(windows), allow(dead_code))]
 fn word_score(s: &str) -> usize {
-    s.split_whitespace()
-        .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()))
-        .filter(|w| w.chars().filter(|c| c.is_alphanumeric()).count() >= 3 && w.chars().all(|c| c.is_alphanumeric() || "-/.,:'".contains(c)))
-        .map(|w| w.chars().filter(|c| c.is_alphanumeric()).count())
-        .sum()
-}
-
-#[cfg(not(windows))]
-fn image(_: &[u8], _: &str) -> Result<Extracted> {
-    Err(Error::Extract("image reading needs Windows in this version".into()))
+    platform::word_letters(s)
 }
 
 /// The text layer first; OCR of rendered pages when the text layer is thin (a scan).
@@ -142,47 +128,93 @@ fn pdf(bytes: &[u8]) -> Result<Extracted> {
     let password = crate::locked_pdf::password_for(bytes);
     let pw = password.as_ref().map(|p| p.as_str());
     let layer = pdf_text_layer(bytes, pw).unwrap_or_default();
-    #[cfg(windows)]
-    {
-        use crate::winrt;
-        let (count, pngs) = winrt::render_pdf_with(bytes, pw, VISION_PX, MAX_PAGES)?;
-        let mut page_images = Vec::new();
-        let mut ocr_text = String::new();
-        let thin = letters(&layer) < 60 * count.min(MAX_PAGES) as usize;
-        let mut thumb = None;
-        for (i, png) in pngs.iter().enumerate() {
-            let img = winrt::decode(png)?;
-            if i == 0 {
-                thumb = Some(img.jpeg(THUMB_PX)?);
-            }
-            if i == 0 {
-                page_images.push(img.jpeg(VISION_PX)?);
-            }
-            if thin {
-                ocr_text.push_str(&winrt::ocr(&img.bitmap(OCR_PX)?)?);
-                ocr_text.push('\n');
-            }
+    let (count, pages) = match platform::render_pdf(bytes, pw, VISION_PX, MAX_PAGES) {
+        Ok(r) => r,
+        Err(e @ (Error::NeedsPassword | Error::WrongPassword)) => return Err(e),
+        // No renderer (or a page it cannot draw): the text layer is still worth keeping.
+        Err(_) if letters(&layer) > 0 => return Ok(Extracted { text: layer, pages: 1, method: "pdf-text", ..Default::default() }),
+        Err(e) => return Err(e),
+    };
+    let mut ocr_text = String::new();
+    let thin = letters(&layer) < 60 * count.min(MAX_PAGES) as usize;
+    let thumb = pages.first().map(|p| p.jpeg(THUMB_PX)).transpose()?;
+    let page_images = pages.first().map(|p| p.jpeg(VISION_PX)).transpose()?.into_iter().collect();
+    if thin {
+        for img in &pages {
+            ocr_text.push_str(&platform::ocr(&img.bitmap(OCR_PX)?, &[])?.text);
+            ocr_text.push('\n');
         }
-        // Rendering at 1280 px is too small for OCR of fine print: re-render big when needed.
-        if thin && letters(&ocr_text) < 40 {
-            let (_, big) = winrt::render_pdf_with(bytes, pw, OCR_PX, MAX_PAGES)?;
-            ocr_text.clear();
-            for png in &big {
-                ocr_text.push_str(&winrt::ocr(&winrt::decode(png)?.bitmap(OCR_PX)?)?);
-                ocr_text.push('\n');
-            }
+    }
+    // Rendering at 1024 px is too small for OCR of fine print: re-render big when needed.
+    if thin && letters(&ocr_text) < 40 {
+        let (_, big) = platform::render_pdf(bytes, pw, OCR_PX, MAX_PAGES)?;
+        ocr_text.clear();
+        for img in &big {
+            ocr_text.push_str(&platform::ocr(&img.bitmap(OCR_PX)?, &[])?.text);
+            ocr_text.push('\n');
         }
-        let (text, method) = if thin && letters(&ocr_text) > letters(&layer) { (ocr_text, "ocr") } else { (layer, "pdf-text") };
-        Ok(Extracted { text, pages: count as i64, thumb, view: None, page_images, method })
     }
-    #[cfg(not(windows))]
-    {
-        Ok(Extracted { text: layer, pages: 1, method: "pdf-text", ..Default::default() })
-    }
+    let (text, method) = if thin && letters(&ocr_text) > letters(&layer) { (ocr_text, "ocr") } else { (layer, "pdf-text") };
+    Ok(Extracted { text, pages: count as i64, thumb, view: None, page_images, method })
 }
 
 fn letters(s: &str) -> usize {
     s.chars().filter(|c| c.is_alphanumeric()).count()
+}
+
+/// A photo whose OCR found fewer letters than this gets the vision pass.
+const THIN_PHOTO: usize = 40;
+
+/// The vision pass for photos where OCR found almost no text (blur, motion, low light, Thai on a
+/// PC without the Thai OCR pack). The local vision model is asked once whether the photo is a
+/// document and, if it is, to transcribe it; its text replaces the OCR text. Returns true when
+/// it did. Any AI error leaves the OCR result as it was. Loopback Ollama only (see `ai`).
+pub fn read_thin_photo(ai: &crate::ai::Ai, ext: &str, ex: &mut Extracted) -> bool {
+    if !IMAGE_EXTS.contains(&ext.to_ascii_lowercase().as_str()) || letters(&ex.text) >= THIN_PHOTO {
+        return false;
+    }
+    let Some(img) = ex.page_images.first() else { return false };
+    let Ok((is_document, text)) = transcribe(ai, img) else { return false };
+    if !is_document || letters(&text) <= letters(&ex.text) {
+        return false;
+    }
+    ex.text = text.chars().take(200_000).collect();
+    true
+}
+
+const TRANSCRIBE: &str = "Look at this photo. Is it a document: an ID card, passport, driving licence, letter, bill, \
+bank statement, tax form, certificate, contract, receipt, insurance card, prescription or similar? \
+If it is, transcribe all of its printed and handwritten text exactly as written, line by line, in its own \
+language and script. Do not translate, summarise, correct or add anything. If it is not a document \
+(a person, a place, a screenshot of an app, a picture), set is_document to false and leave text empty.";
+
+/// Ask the vision model about one JPEG. Returns (is a document, transcribed text).
+fn transcribe(ai: &crate::ai::Ai, jpeg: &[u8]) -> Result<(bool, String)> {
+    use base64::Engine;
+    use serde_json::{json, Value};
+    let image = base64::engine::general_purpose::STANDARD.encode(jpeg);
+    let mut body = json!({
+        "model": ai.config().vision_model,
+        "stream": false,
+        "think": false,
+        "format": {
+            "type": "object",
+            "properties": { "is_document": { "type": "boolean" }, "text": { "type": "string" } },
+            "required": ["is_document", "text"],
+        },
+        "options": { "temperature": 0, "num_ctx": 8192, "num_predict": 1500 },
+        "keep_alive": "15m",
+        "messages": [{ "role": "user", "content": TRANSCRIBE, "images": [image] }],
+    });
+    let v = match ai.post("/api/chat", &body) {
+        Err(Error::Ai(e)) if e.contains("think") => {
+            body.as_object_mut().map(|o| o.remove("think"));
+            ai.post("/api/chat", &body)?
+        }
+        r => r?,
+    };
+    let reply: Value = serde_json::from_str(v["message"]["content"].as_str().unwrap_or_default()).map_err(|_| Error::Ai("the vision model did not answer in JSON".into()))?;
+    Ok((reply["is_document"].as_bool().unwrap_or(false), reply["text"].as_str().unwrap_or_default().to_string()))
 }
 
 /// The PDF text layer. `pdf-extract` can panic on odd files, so it runs behind `catch_unwind`.
@@ -274,20 +306,53 @@ mod tests {
     }
 
     /// A page photographed sideways (pixels turned, no EXIF tag) is read upright.
-    #[cfg(windows)]
     #[test]
     fn a_sideways_photo_is_turned_upright() {
-        use crate::winrt;
-        let (_, pages) = winrt::render_pdf(&crate::locked_pdf::tests::bill_pdf(false), 1400, 1).unwrap();
-        let upright = winrt::decode(&pages[0]).unwrap();
+        let upright = platform::render_pdf_page(&crate::locked_pdf::tests::bill_pdf(false), 0, 1400, None).unwrap();
         for turn in [1u8, 2, 3] {
-            let photo = winrt::encode_jpeg(&upright.bitmap_turned(1400, turn).unwrap()).unwrap();
+            let photo = platform::encode_jpeg(&upright.bitmap_turned(1400, turn).unwrap()).unwrap();
             let ex = extract(&photo, "jpg").unwrap();
             assert!(ex.text.contains("Northwind Electric"), "turn {turn}: {}", ex.text);
             // The thumbnail is upright too: portrait like the page, not landscape.
-            let thumb = winrt::decode(ex.thumb.as_ref().unwrap()).unwrap();
+            let thumb = platform::decode_image(ex.thumb.as_ref().unwrap()).unwrap();
             assert!(thumb.height > thumb.width, "turn {turn}");
         }
+    }
+
+    /// A photo of a page is read by OCR; a PDF with a text layer keeps it and gets a thumbnail.
+    #[test]
+    fn a_page_photo_is_read_and_a_pdf_gets_a_thumbnail() {
+        let page = platform::render_pdf_page(&crate::locked_pdf::tests::bill_pdf(false), 0, 1700, None).unwrap();
+        let ex = extract(&page.jpeg(1700).unwrap(), "jpg").unwrap();
+        assert!(ex.text.contains("Account 5550-1234"), "{}", ex.text);
+        let pdf = extract(&crate::locked_pdf::tests::bill_pdf(false), "pdf").unwrap();
+        assert_eq!((pdf.method, pdf.pages), ("pdf-text", 1));
+        assert!(pdf.thumb.is_some() && pdf.page_images.len() == 1);
+    }
+
+    /// The vision pass runs only for thin photos, and reads the page when Ollama is running.
+    #[test]
+    fn a_thin_photo_is_transcribed_by_the_vision_model() {
+        let ai = crate::ai::Ai::new(crate::ai::AiConfig::default()).unwrap();
+        let page = platform::render_pdf_page(&crate::locked_pdf::tests::bill_pdf(false), 0, 1024, None).unwrap();
+        let photo = page.jpeg(1024).unwrap();
+        // Enough OCR text, or not a photo: no AI call, nothing changes.
+        let mut plenty = Extracted { text: "Northwind Electric Company electricity bill account".into(), page_images: vec![photo.clone()], ..Default::default() };
+        assert!(!read_thin_photo(&ai, "jpg", &mut plenty));
+        let mut pdf = Extracted { page_images: vec![photo.clone()], ..Default::default() };
+        assert!(!read_thin_photo(&ai, "pdf", &mut pdf));
+        if !ai.reachable() {
+            eprintln!("skipped: Ollama is not running");
+            return;
+        }
+        // Ollama runs but cannot answer (model not pulled, out of memory): nothing to check here.
+        if let Err(e) = transcribe(&ai, &photo) {
+            eprintln!("skipped: {e}");
+            return;
+        }
+        let mut thin = Extracted { text: "l ' i.".into(), page_images: vec![photo], method: "ocr", ..Default::default() };
+        assert!(read_thin_photo(&ai, "JPG", &mut thin), "{}", thin.text);
+        assert!(thin.text.contains("Northwind Electric"), "{}", thin.text);
     }
 
     #[test]

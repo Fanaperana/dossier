@@ -183,21 +183,27 @@ fn is_system_path(path: &Path, dirs: &[PathBuf]) -> bool {
     dirs.iter().map(|d| norm(&resolve(d))).filter(|d| !d.is_empty()).any(|d| p == d || p.starts_with(&format!("{d}\\")))
 }
 
-/// The canonical form of the longest existing ancestor, with the rest appended.
+/// The canonical form of the longest existing ancestor, with the rest appended. A `..` after a
+/// folder that does not exist cancels that folder (Linux and macOS cannot canonicalize through a
+/// missing folder; Windows resolves `..` by name).
 fn resolve(path: &Path) -> PathBuf {
+    use std::path::Component;
     let mut rest = Vec::new();
+    let mut skip = 0;
     let mut cur = path.to_path_buf();
     loop {
         if let Ok(c) = cur.canonicalize() {
             return rest.iter().rev().fold(c, |p, part| p.join(part));
         }
-        match (cur.file_name().map(|f| f.to_os_string()), cur.parent()) {
-            (Some(name), Some(parent)) => {
-                rest.push(name);
-                cur = parent.to_path_buf();
-            }
+        let Some(parent) = cur.parent().map(Path::to_path_buf) else { return path.to_path_buf() };
+        match cur.components().next_back() {
+            Some(Component::Normal(_)) if skip > 0 => skip -= 1,
+            Some(Component::Normal(name)) => rest.push(name.to_os_string()),
+            Some(Component::ParentDir) => skip += 1,
+            Some(Component::CurDir) => {}
             _ => return path.to_path_buf(),
         }
+        cur = parent;
     }
 }
 

@@ -56,3 +56,13 @@ README warns of timeouts and out-of-memory on hostile files; it stays a possible
 - Tesseract's Thai output needs a clean-up pass (spaces between Thai characters, "ํา" to "ำ").
 - Renderers run with a time limit; AI calls retry once on a transient Ollama error.
 - CI runs build and tests on Windows, macOS and Linux. Linux is also run for real in WSL.
+
+## Implementation notes (2026-12-05)
+
+- libheif is loaded at run time (`dlopen` of `libheif.so.1`) instead of linked through libheif-rs:
+  libheif-rs needs libheif 1.17 at build time, Ubuntu 22.04 ships 1.12, and linking would make
+  libheif a hard dependency. Any libheif from 1.12 decodes HEIC this way (checked in WSL with 1.12).
+- Windows without the Thai OCR pack: Windows OCR skips Thai lines and keeps the Latin ones cleanly,
+  so its text cannot tell that Thai was missed. Tesseract therefore reads every page too and wins
+  when at least 20% of its letters are Thai (Thai house book: 46 Latin letters before, 211 after).
+- The time limit on renderers is not implemented yet.

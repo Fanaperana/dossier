@@ -112,14 +112,8 @@ fn merged_pdf(vault: &Vault, docs: &[(String, String)], out: &Path) -> Result<Ex
     Ok(ExportReport { path: out.display().to_string(), files, pages, skipped, millis: 0 })
 }
 
-#[cfg(windows)]
 fn upright_jpeg(bytes: &[u8]) -> std::result::Result<Vec<u8>, String> {
-    crate::winrt::decode(bytes).and_then(|i| i.jpeg(2400)).map_err(|e| e.to_string())
-}
-
-#[cfg(not(windows))]
-fn upright_jpeg(bytes: &[u8]) -> std::result::Result<Vec<u8>, String> {
-    if bytes.starts_with(&[0xFF, 0xD8]) { Ok(bytes.to_vec()) } else { Err("only JPEG images can be exported on this platform".into()) }
+    crate::platform::decode_image(bytes).and_then(|i| i.jpeg(2400)).map_err(|e| e.to_string())
 }
 
 /// Width, height and colour components of a JPEG, from its SOF marker.

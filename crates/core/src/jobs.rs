@@ -316,7 +316,10 @@ fn read_candidate(s: &Shared, id: &str, path: &str, name: &str, ext: &str, expli
         v.conn()?.execute("UPDATE candidates SET state = 'duplicate', hash = ?2, reason = ?3 WHERE id = ?1", params![id, hash, format!("same file as {other}")])?;
         return Ok(());
     }
-    let ex = crate::extract::extract(&bytes, ext)?;
+    let mut ex = crate::extract::extract(&bytes, ext)?;
+    if let Some((ai, true)) = ai {
+        crate::extract::read_thin_photo(ai, ext, &mut ex);
+    }
     let (score, kw_type) = crate::doctypes::keyword_guess(&ex.text);
     let n = letters(&ex.text);
     let mut guess = Guess {

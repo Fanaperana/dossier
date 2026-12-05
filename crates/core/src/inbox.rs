@@ -17,7 +17,8 @@ fn from_row(r: &Row) -> rusqlite::Result<Candidate> {
     let guess: Option<String> = r.get(7)?;
     Ok(Candidate {
         id: r.get(0)?,
-        file_name: std::path::Path::new(&path).file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default(),
+        // A synced vault holds paths written by Windows and by macOS/Linux.
+        file_name: crate::scan::file_name(&path),
         path,
         ext: r.get(2)?,
         size: r.get(3)?,
@@ -153,15 +154,7 @@ fn viewable_copy(bytes: &[u8], ext: &str) -> Option<Vec<u8>> {
     if !matches!(ext, "heic" | "heif" | "tif" | "tiff") {
         return None;
     }
-    #[cfg(windows)]
-    {
-        crate::winrt::decode(bytes).and_then(|i| i.jpeg(2000)).ok()
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = bytes;
-        None
-    }
+    crate::platform::decode_image(bytes).and_then(|i| i.jpeg(2000)).ok()
 }
 
 #[cfg(test)]

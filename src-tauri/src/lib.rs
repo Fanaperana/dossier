@@ -438,40 +438,10 @@ async fn sources_list(st: State<'_, AppState>) -> Res<Vec<dossier_core::scan::So
     blocking(move || dossier_core::scan::sources(&v)).await
 }
 
-#[derive(Serialize)]
-struct Suggestion {
-    path: String,
-    label: String,
-    kind: &'static str,
-}
-
-/// Common places for personal documents, and the other drives.
+/// Common places for personal documents, cloud folders and the other drives (per OS).
 #[tauri::command]
-fn suggest_sources(app: AppHandle) -> Vec<Suggestion> {
-    let mut out = Vec::new();
-    let p = app.path();
-    for (dir, label) in [(p.document_dir(), "Documents"), (p.download_dir(), "Downloads"), (p.desktop_dir(), "Desktop"), (p.picture_dir(), "Pictures")] {
-        if let Some(d) = dir.ok().filter(|d| d.is_dir()) {
-            out.push(Suggestion { path: d.display().to_string(), label: label.into(), kind: "folder" });
-        }
-    }
-    if let Ok(home) = p.home_dir()
-        && let Ok(rd) = std::fs::read_dir(&home)
-    {
-        for entry in rd.flatten() {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if name.starts_with("OneDrive") || name == "Google Drive" || name == "Dropbox" || name == "iCloudDrive" {
-                out.push(Suggestion { path: entry.path().display().to_string(), label: name, kind: "cloud" });
-            }
-        }
-    }
-    for letter in b'C'..=b'Z' {
-        let root = format!("{}:\\", letter as char);
-        if Path::new(&root).is_dir() {
-            out.push(Suggestion { path: root.clone(), label: format!("Drive {}:", letter as char), kind: "drive" });
-        }
-    }
-    out
+fn suggest_sources() -> Vec<dossier_core::scan::Place> {
+    dossier_core::scan::suggested_places()
 }
 
 #[tauri::command]
@@ -556,10 +526,7 @@ struct Meta {
 
 #[tauri::command]
 fn meta() -> Meta {
-    #[cfg(windows)]
-    let ocr_languages = dossier_core::winrt::ocr_languages();
-    #[cfg(not(windows))]
-    let ocr_languages = Vec::new();
+    let ocr_languages = dossier_core::platform::ocr_languages();
     Meta { doc_types: dossier_core::doctypes::DOC_TYPES, countries: dossier_core::countries::all(), ocr_languages }
 }
 
@@ -686,6 +653,10 @@ pub fn run() {
     builder
         .register_asynchronous_uri_scheme_protocol("dossier", protocol::handle)
         .setup(|app| {
+            // The bundled pdfium (tauri.<os>.conf.json puts it in the resource folder).
+            if let Ok(res) = app.path().resource_dir() {
+                dossier_core::platform::set_pdfium_dir(res.join("pdfium"));
+            }
             let dir = app.path().app_config_dir()?;
             app.manage(AppState {
                 session: RwLock::new(None),

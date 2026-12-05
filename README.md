@@ -2,7 +2,7 @@
 
 An encrypted vault for your personal documents, with a local AI that finds and files them.
 
-Passports, ID cards, driver's licences, tax forms, bank statements, bills, certificates: from any country, as photos, scans, PDFs or Office files, spread over your drives. Dossier sweeps your folders, reads each file with Windows OCR and a local AI model, and fills in the type, country, holder, number, dates and tags. You add what you want to keep to an encrypted vault. Then you find any document in seconds, see what is about to expire, and export a ready set of files when a form asks for them.
+Passports, ID cards, driver's licences, tax forms, bank statements, bills, certificates: from any country, as photos, scans, PDFs or Office files, spread over your drives. Dossier runs on Windows, macOS and Linux. It sweeps your folders, reads each file with OCR and a local AI model, and fills in the type, country, holder, number, dates and tags. You add what you want to keep to an encrypted vault. Then you find any document in seconds, see what is about to expire, and export a ready set of files when a form asks for them.
 
 For one person (or a family) who is tired of searching for the same documents again and again. Everything stays on your PC: no account, no cloud.
 
@@ -33,7 +33,7 @@ For one person (or a family) who is tired of searching for the same documents ag
 ## What it does
 
 - **Sweep**: pick folders or whole drives. Dossier finds photos (JPG, PNG, HEIC, TIFF, WebP), PDFs and Office files (DOCX, XLSX). It skips system, program, code, game and cache folders, icons and huge files. A second sweep reads only new or changed files. Your files are never moved, renamed or changed.
-- **Read**: the PDF text layer first, Windows OCR for photos and scans, and a local vision model for scripts that OCR misses (Thai, for example). Thai Buddhist-era dates (2570) become Gregorian (2027).
+- **Read**: the PDF text layer first, OCR for photos and scans (Windows OCR on Windows, Tesseract on macOS and Linux and for Thai on Windows without the Thai OCR pack), and a local vision model for scripts OCR misses and for blurred or shaken photos where OCR finds almost nothing. Thai Buddhist-era dates (2570) become Gregorian (2027).
 - **Understand**: a local model in [Ollama](https://ollama.com) names each file and fills in its facts and tags. Photos with no text are skipped without AI. Exact duplicates are found by hash.
 - **Inbox**: found files wait for a yes or no. Press `A` to add, `I` to ignore. Optional: add the files the AI is at least 85% sure about by themselves.
 - **Find**: keyword search (SQLite FTS5), search by meaning (local embeddings), and intent: "proof of address" lists bills, bank statements and other address proofs, newest first. Filter by type, country, tag and status (valid, expiring within 90 days, expired). `Ctrl K` searches from anywhere.
@@ -61,7 +61,7 @@ For one person (or a family) who is tired of searching for the same documents ag
 
 ## Requirements
 
-- Windows 10 or 11 (OCR, image decoding and PDF rendering use built-in Windows APIs).
+- Windows 10 or 11, macOS 11 or later, or Linux (built and tested on Ubuntu 22.04; needs WebKitGTK 4.1). See [Platforms](#platforms) for what was checked where.
 - For the AI (optional but recommended): [Ollama](https://ollama.com) and about 12 GB of disk for the models. A GPU with 8 GB or more is recommended.
 
   ```
@@ -71,8 +71,11 @@ For one person (or a family) who is tired of searching for the same documents ag
   ```
 
   Use the `-instruct` vision model. The plain `qwen3-vl:8b` tag is a thinking model: it ignores `think: false` and spends hundreds of tokens before it answers.
-- To build: Rust (stable, 2024 edition), Node 22, pnpm, the Visual Studio C++ build tools, and Strawberry Perl (for the vendored OpenSSL of SQLCipher).
-- Optional: more OCR languages in Windows Settings → Time & language → Language (for example Thai).
+- To build, on every OS: Rust (stable, 2024 edition), Node 22, pnpm, CMake and a C++ compiler (Tesseract is compiled from source once).
+  - Windows: the Visual Studio C++ build tools and Strawberry Perl (for the vendored OpenSSL of SQLCipher).
+  - macOS: the Xcode command line tools and CMake (`xcode-select --install`, `brew install cmake`).
+  - Linux (Debian/Ubuntu): `sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev patchelf cmake clang`, and `libheif1` to read iPhone (HEIC) photos.
+- Optional on Windows: more OCR languages in Settings → Time & language → Language. Thai is read without the Thai pack too (Tesseract stands in).
 
 ## Install and run
 
@@ -80,20 +83,23 @@ For one person (or a family) who is tired of searching for the same documents ag
 git clone <this repository> dossier
 cd dossier
 pnpm install
-export PATH="/c/Strawberry/perl/bin:$PATH"   # Git Bash; in PowerShell: $env:PATH = "C:\Strawberry\perl\bin;$env:PATH"
+node scripts/fetch-pdfium.mjs                # pinned pdfium for this OS into src-tauri/resources/pdfium (SHA-256 checked)
+export PATH="/c/Strawberry/perl/bin:$PATH"   # Windows only. Git Bash; in PowerShell: $env:PATH = "C:\Strawberry\perl\bin;$env:PATH"
 pnpm tauri dev
 ```
 
 `pnpm dev:app` does the same with the debug-only MCP bridge for UI automation (see Tests).
 
-The first build compiles OpenSSL and takes about 10 to 15 minutes. Later builds take about 30 s.
+The first build compiles OpenSSL, Tesseract and Leptonica and takes about 15 to 25 minutes. Later builds take about 30 s.
 
-Installer: `pnpm tauri build` writes an NSIS installer to `target/release/bundle/nsis/`.
+Installers: `pnpm tauri build` writes NSIS and MSI installers on Windows (`target/release/bundle/nsis/`, `msi/`),
+an app and a DMG on macOS (`macos/`, `dmg/`), and an AppImage and a .deb on Linux (`appimage/`, `deb/`).
+pdfium ships inside each (macOS: `Contents/Frameworks`). The `Installers` GitHub workflow builds all three.
 
 ## How it works
 
 ```
-sources ─▶ sweep (paths, sizes) ─▶ queue ─▶ read (text layer / Windows OCR) ─▶ local AI (vision or text model)
+sources ─▶ sweep (paths, sizes) ─▶ queue ─▶ read (text layer / OCR / vision) ─▶ local AI (vision or text model)
                                                                                      │
           vault (encrypted blobs + SQLCipher index) ◀─ Inbox: you add or ignore ◀──────┘
                   │
@@ -111,7 +117,8 @@ sources ─▶ sweep (paths, sizes) ─▶ queue ─▶ read (text layer / Windo
 ```
 crates/core/        vault, crypto, index, sweep, extraction, AI, search, packs, export, tokens,
                     pages and links, file versions, assistant, live folder watcher
-  src/winrt.rs      Windows OCR, image decoding, PDF rendering
+  src/platform/     reading files on each OS: OCR, image decoding, PDF pages (pdfium, Tesseract,
+                    WinRT on Windows, ImageIO on macOS, image + libheif on Linux)
   examples/         sweep_bench (filing accuracy), ask_bench (assistant), understand_one (one file),
                     pdf_peek (render an export)
 crates/mcp/         MCP server (axum) for delegated access, with tests
@@ -120,7 +127,9 @@ src-tauri/          Tauri v2 shell: commands, dossier:// protocol, auto-lock, MC
 src/                React 19 + Tailwind 4 UI (SparseCore Runbook look)
   components/editor CodeMirror + Markdoc page editor, [[ link picker, AI writing, Word export
   components/pdf    PDF editor (pdf.js to show, pdf-lib to write)
-scripts/fixtures/   generator for FAKE test documents (truth.json)
+scripts/fixtures/   generator for FAKE test documents (truth.json) and phone-photo versions of them
+scripts/fetch-pdfium.mjs  downloads the pinned pdfium build for this OS (SHA-256 checked)
+.github/workflows/  CI gate on Windows, macOS and Linux; installers for all three (manual or tag)
 formal/             model checker + models (lock lifecycle, crash-safe restore), TLA+, Kani runner
 docs/BRIEF.md       goal, limits and "done when"
 docs/SPEC.md        formal specification: state, operations, invariants, trusted base
@@ -130,12 +139,16 @@ docs/TEST-PLAN.md   the user test plan; results in docs/test-runs/
 ## Tests and measurements
 
 ```
-cargo test --workspace                                   # 42 core (incl. property tests) + 4 MCP + 6 pure + 6 model + 1 app
+cargo test --workspace                                   # core (incl. property tests), MCP, pure, model and app tests
 cargo clippy --workspace --all-targets -- -D warnings
 pnpm typecheck
 node scripts/fixtures/make.mjs                           # 13 fake files: IDs (US, Thai), licence, W-2, bills,
 cargo run -p dossier-core --example sweep_bench -- tmp/fixtures   # scan-only PDF, DOCX, duplicate, junk
 cargo run -p dossier-core --example ask_bench -- tmp/fixtures     # 5 questions to Ask Dossier
+node scripts/fixtures/make-photos.mjs                    # phone-photo versions (blur, motion, glare...), then:
+cargo run --release -p dossier-core --example sweep_bench -- tmp/fixtures-photos --by-folder
+cargo run --release -p dossier-core --example xplat_smoke -- tmp/fixtures      # reading works on this OS
+cargo run --release -p dossier-core --example platform_bench -- pdf tmp/fixtures/*/*.pdf  # PDF render ms
 node scripts/fixtures/make-form.mjs                      # a fake fillable visa form for the PDF editor
 node scripts/check-redact-paste.mjs                      # (app running) redaction removes text; screenshot paste
 ```
@@ -185,12 +198,47 @@ Results on 2026-12-04 (RTX 3060 12 GB, `qwen3-vl:8b-instruct` + `qwen3:8b`):
 
 The test documents are clean renders, so real phone photos (blur, glare, folds) will score lower. Measure on your own files before you rely on the AI facts: every value can be corrected in the app.
 
+## Platforms
+
+How Dossier reads files on each system (why: `docs/decisions/cross-platform-reading.md`):
+
+| | Windows | macOS | Linux |
+| --- | --- | --- | --- |
+| PDF pages | pdfium (bundled) | pdfium (bundled) | pdfium (bundled) |
+| Images, HEIC | WinRT; HEIC with the Store HEIF extension | ImageIO; HEIC built in | `image` crate; HEIC with the system libheif if installed |
+| OCR | Windows OCR; Tesseract for Thai without the Thai pack | Tesseract (English, Thai) | Tesseract (English, Thai) |
+| Photos with almost no text | local vision model transcribes them | same | same |
+
+What was checked where (2026-12-05):
+
+- **Windows 11**: full gate (`cargo test --workspace`, clippy, typecheck), the photo bench and the PDF bench below.
+- **Linux, Ubuntu 22.04 in WSL2**: full gate in a fresh clone, `pnpm tauri build --bundles deb appimage`, the app window opened under WSLg, and `xplat_smoke` on the fixtures (a JPEG has OCR text, PDFs have thumbnails, Thai images get Thai text, HEIC decodes with libheif 1.12). The AI was not reachable from WSL, so the vision pass was not run there.
+- **macOS**: built and tested by CI only (`.github/workflows/ci.yml`, macos-latest); not run by hand. The ImageIO decoder was also compile-checked for `aarch64-apple-darwin`.
+
+Measured on Windows (RTX 3060, `qwen3-vl:8b-instruct` + `qwen3:8b`):
+
+| Measure | Before | After |
+| --- | --- | --- |
+| PDF pages, 1-page fixture PDFs, 1024 px, rendered and ready | WinRT 33 to 37 ms | pdfium 11 to 12 ms |
+| PDF pages, 2-page scanned statement | WinRT 135 ms | pdfium 135 ms |
+| AES-256 password PDF | cannot be opened | opens with its password |
+| Thai house book photo, OCR letters (PC without the Thai OCR pack) | 46, all Latin | 211, 88% Thai |
+| Phone photos, blurred: type / all three facts right | 18% / 18% | 64% / 27% |
+| Phone photos, motion blur: type / all three | 0% / 0% | 45% / 0% |
+| Phone photos, clean: all three | 64% | 73% |
+| Phone photos (4 folders, 44 files): time per file | 4.5 s | 9.9 s |
+
+Installer sizes (measured): Windows NSIS 15.3 MB, MSI 19.7 MB (program 36.9 MB); Linux `.deb` 19.9 MB, AppImage 93.5 MB (program 34.8 MB). The program includes Tesseract with its English and Thai models; pdfium (8 MB) ships next to it. macOS sizes: see the CI installer artifacts.
+
 ## Known limits
 
-- Windows only for now (OCR, image and PDF rendering). The core compiles elsewhere but cannot read images there.
+- macOS has not been run by hand: it is built and tested on CI only. The macOS app is not signed or notarized.
+- Linux reads HEIC photos only when libheif is installed (`libheif1`; the .deb recommends it).
+- On Windows without the Thai OCR pack, every photo and scanned page is also read by Tesseract (about 0.2 to 0.4 s more per page) so that Thai is not missed.
+- The vision pass for blurred photos costs one more call to the vision model (about 5 s on an RTX 3060) per photo where OCR finds almost no text. Motion-blurred photos still lose most expiry dates and countries.
 - Password-protected PDFs are not read and not merged into exports (they are listed with a clear reason).
 - In a merged PDF export, Office files become plain text pages in Helvetica; characters outside Latin-1 (Thai, for example) show as `?`. The zip export keeps the original files.
-- HEIC photos need the Windows HEIF extension.
+- HEIC photos need the HEIF extension on Windows and libheif on Linux (macOS reads them built in).
 - The AI can be wrong (for example the holder of a Thai house registration). Values you type are never overwritten by a new AI run.
 - No sync between PCs yet. Put the vault folder in a synced folder for an off-site encrypted copy, and use it on one PC at a time.
 - There is no phone app yet.
