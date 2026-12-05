@@ -269,6 +269,8 @@ export interface VaultInfo {
   created_at: string;
   documents: number;
   disk_bytes: number;
+  /** Problems with the vault folder, such as sync conflict copies of the index. */
+  warnings: string[];
 }
 
 export interface Workspace {
@@ -395,7 +397,8 @@ export const api = {
   workspaceForget: (path: string) => invoke<void>('workspace_forget', { path }),
   defaultVaultDir: (name: string) => invoke<string>('default_vault_dir', { name }),
   create: (path: string, name: string, passphrase: string) => invoke<{ info: VaultInfo; recovery_key: string }>('vault_create', { path, name, passphrase }),
-  unlock: (path: string, secret: string, recovery: boolean) => invoke<VaultInfo>('vault_unlock', { path, secret, recovery }),
+  /** `force`: open even though another PC holds the vault ("Open anyway"). */
+  unlock: (path: string, secret: string, recovery: boolean, force = false) => invoke<VaultInfo>('vault_unlock', { path, secret, recovery, force }),
   lock: () => invoke<void>('vault_lock'),
   changePassphrase: (current: string, next: string) => invoke<void>('vault_change_passphrase', { current, new: next }),
 

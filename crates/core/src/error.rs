@@ -7,6 +7,9 @@ pub enum Error {
     BadKey,
     #[error("the vault is locked")]
     Locked,
+    /// Another PC holds the vault's in-use lease (`lease.rs`).
+    #[error("{0}")]
+    InUse(String),
     #[error("not found: {0}")]
     NotFound(String),
     #[error("invalid input: {0}")]
