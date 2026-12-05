@@ -250,7 +250,12 @@ pub fn update(vault: &Vault, id: &str, p: &DocPatch) -> Result<()> {
         set("doc_type", Some(crate::doctypes::normalize(t).to_string()))?;
     }
     if let Some(c) = &p.country {
-        set("country", clean_country(Some(c)))?;
+        // Empty clears it; a value that is not a country is refused, so a typo never wipes the old one.
+        let code = clean_country(Some(c));
+        if code.is_none() && !c.trim().is_empty() {
+            return Err(Error::Invalid(format!("{} is not a country (use a code such as US or a name such as Thailand)", c.trim())));
+        }
+        set("country", code)?;
     }
     for (col, v) in [("holder", &p.holder), ("doc_number", &p.doc_number), ("issuer", &p.issuer)] {
         if let Some(v) = v {
@@ -489,6 +494,13 @@ mod tests {
         assert_eq!(list(&v, &f).unwrap().len(), 1);
         let bad = DocPatch { issue_date: Some("someday".into()), ..Default::default() };
         assert!(apply(&v, &Actor::User, Change::UpdateDoc { id: id.clone(), patch: bad }).is_err());
+        let typo = DocPatch { country: Some("Narnia".into()), ..Default::default() };
+        assert!(apply(&v, &Actor::User, Change::UpdateDoc { id: id.clone(), patch: typo }).is_err());
+        assert_eq!(get(&v, &id).unwrap().doc.country.as_deref(), Some("US"));
+        let clear = DocPatch { country: Some(String::new()), ..Default::default() };
+        apply(&v, &Actor::User, Change::UpdateDoc { id: id.clone(), patch: clear }).unwrap();
+        assert_eq!(get(&v, &id).unwrap().doc.country, None);
+        apply(&v, &Actor::User, Change::UpdateDoc { id: id.clone(), patch: DocPatch { country: Some("US".into()), ..Default::default() } }).unwrap();
         apply(&v, &Actor::User, Change::RenameTag { from: "home".into(), to: "House".into() }).unwrap();
         assert_eq!(get(&v, &id).unwrap().doc.tags, vec!["house", "proof-of-address"]);
         assert_eq!(facets(&v).unwrap().expired, 1);

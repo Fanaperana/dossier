@@ -446,7 +446,7 @@ async fn settings_set_ai(st: State<'_, AppState>, ai: AiConfig) -> Res<()> {
     let v = st.vault()?;
     let value = serde_json::to_string(&ai).map_err(e)?;
     blocking(move || change::apply(&v, &Actor::User, Change::SetSetting { key: "ai".into(), value }).map(|_| ())).await?;
-    st.with_jobs(|j| j.wake());
+    st.with_jobs(|j| j.reload_ai());
     Ok(())
 }
 

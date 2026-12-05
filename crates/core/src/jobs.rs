@@ -41,6 +41,8 @@ struct Shared {
     stop: AtomicBool,
     paused: AtomicBool,
     sweep: AtomicBool,
+    /// Set when the AI settings change, so the next step uses them instead of the cached handle.
+    ai_changed: AtomicBool,
     wake: Mutex<bool>,
     cv: Condvar,
     progress: Mutex<Progress>,
@@ -74,6 +76,7 @@ impl Jobs {
             stop: AtomicBool::new(false),
             paused: AtomicBool::new(false),
             sweep: AtomicBool::new(false),
+            ai_changed: AtomicBool::new(false),
             wake: Mutex::new(false),
             cv: Condvar::new(),
             progress: Mutex::new(Progress { phase: "idle".into(), ..Default::default() }),
@@ -102,6 +105,12 @@ impl Jobs {
             *w = true;
         }
         self.shared.cv.notify_all();
+    }
+
+    /// The AI settings changed: drop the cached AI handle and read the settings again.
+    pub fn reload_ai(&self) {
+        self.shared.ai_changed.store(true, Ordering::SeqCst);
+        self.wake();
     }
 
     pub fn sweep_now(&self) {
@@ -159,7 +168,8 @@ fn run(s: &Shared) {
             continue;
         }
         // Refresh the AI handle and its status every 60 s.
-        if ai.as_ref().is_none_or(|(_, _, _, t)| t.elapsed() > Duration::from_secs(60)) {
+        let changed = s.ai_changed.swap(false, Ordering::SeqCst);
+        if changed || ai.as_ref().is_none_or(|(_, _, _, t)| t.elapsed() > Duration::from_secs(60)) {
             let cfg = ai_config(&s.vault);
             ai = if cfg.enabled {
                 Ai::new(cfg).ok().map(|a| {

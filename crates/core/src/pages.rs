@@ -285,10 +285,23 @@ pub fn related(vault: &Vault, kind: &str, id: &str) -> Result<Related> {
             e.1.push(format!("#{t}"));
         }
     }
-    if let Some(h) = holder.as_deref().filter(|h| h.len() > 2) {
-        let mut st = conn.prepare("SELECT id FROM documents WHERE holder = ?1 COLLATE NOCASE AND id <> ?2")?;
+    // A page has no holder of its own: it takes the holders of the documents it links.
+    let mut holders: Vec<String> = holder.into_iter().collect();
+    for d in &links_docs {
+        if let Some(h) = &d.holder
+            && !holders.iter().any(|x| x.eq_ignore_ascii_case(h))
+        {
+            holders.push(h.clone());
+        }
+    }
+    for h in holders.iter().filter(|h| h.len() > 2) {
+        let mut st = conn.prepare_cached("SELECT id FROM documents WHERE holder = ?1 COLLATE NOCASE AND id <> ?2")?;
         for d in st.query_map(params![h, id], |r| r.get::<_, String>(0))? {
-            let e = score.entry(d?).or_default();
+            let d = d?;
+            if links_docs.iter().any(|l| l.id == d) {
+                continue;
+            }
+            let e = score.entry(d).or_default();
             e.0 += 3;
             e.1.push("same holder".into());
         }
@@ -363,6 +376,13 @@ mod tests {
         assert_eq!(r.links_docs[0].id, pass);
         assert!(r.docs.iter().any(|(d, why)| d.id == pass && why.contains("#travel")));
         assert!(!r.docs.iter().any(|(d, _)| d.id == w2));
+        // The holder of a linked document brings in that person's other documents.
+        for id in [&pass, &w2] {
+            let patch = crate::model::DocPatch { holder: Some("Jane Sample".into()), ..Default::default() };
+            apply(&v, &Actor::User, Change::UpdateDoc { id: id.clone(), patch }).unwrap();
+        }
+        let r = related(&v, "page", &pid).unwrap();
+        assert!(r.docs.iter().any(|(d, why)| d.id == w2 && why.contains("same holder")));
 
         assert_eq!(search(&v, "visa friday", 10).unwrap()[0].id, pid);
         assert_eq!(list(&v, Some("travel")).unwrap().len(), 1);

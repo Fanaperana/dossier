@@ -113,10 +113,19 @@ pub fn import(vault: &Vault, id: &str) -> Result<String> {
         vault.conn()?.execute("UPDATE candidates SET state = 'queued', explicit = 1 WHERE id = ?1", [id])?;
         return Err(Error::Invalid("the file changed since it was read; it is queued again".into()));
     }
-    let thumb = match thumb_name(vault, id)? {
+    let mut thumb = match thumb_name(vault, id)? {
         Some(n) => Some(vault.blobs.get(&n)?.to_vec()),
         None => None,
     };
+    let mut text = text;
+    // Skipped files keep no text or thumbnail in the Inbox (also after their document is deleted
+    // and they come back). Added by hand, they need both: read the file again.
+    if text.trim().is_empty()
+        && let Ok(ex) = crate::extract::extract(&bytes, &c.ext)
+    {
+        text = ex.text;
+        thumb = thumb.or(ex.thumb);
+    }
     let view = viewable_copy(&bytes, &c.ext);
     let pages: i64 = vault.conn()?.query_row("SELECT pages FROM candidates WHERE id = ?1", [id], |r| r.get(0))?;
     let guess = c.guess.clone();
@@ -152,5 +161,29 @@ fn viewable_copy(bytes: &[u8], ext: &str) -> Option<Vec<u8>> {
     {
         let _ = bytes;
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_skipped_file_added_by_hand_gets_its_text() {
+        let (_d, v) = crate::vault::test_vault();
+        let src = tempfile::tempdir().unwrap();
+        let path = src.path().join("handbook.txt");
+        let body = "Employee handbook of Example Logistics for Alex Testman. ".repeat(30);
+        std::fs::write(&path, &body).unwrap();
+        let hash = blake3::hash(body.as_bytes()).to_hex().to_string();
+        v.conn()
+            .unwrap()
+            .execute(
+                "INSERT INTO candidates(id, path, size, mtime, ext, state, found_at, explicit, hash, text, reason) VALUES ('c1', ?1, ?2, 0, 'txt', 'not_doc', ?3, 0, ?4, '', 'no document words found')",
+                params![path.display().to_string(), body.len() as i64, crate::now(), hash],
+            )
+            .unwrap();
+        let doc = import(&v, "c1").unwrap();
+        assert!(crate::docs::get(&v, &doc).unwrap().text.contains("Example Logistics"));
     }
 }

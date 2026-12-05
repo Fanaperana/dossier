@@ -99,10 +99,17 @@ impl Vault {
         self.dek.derive("dossier 2026 delegation tokens")
     }
 
+    /// Encrypted files and thumbnails plus the index (with its write-ahead log), as the vault card says.
+    fn disk_usage(&self) -> u64 {
+        let db = crate::db::FILE_NAME;
+        let index: u64 = [db.to_string(), format!("{db}-wal"), format!("{db}-shm")].iter().filter_map(|f| std::fs::metadata(self.dir.join(f)).ok()).map(|m| m.len()).sum();
+        self.blobs.disk_usage() + index
+    }
+
     pub fn info(&self) -> Result<VaultInfo> {
         let kf = self.keyfile.lock().map_err(|_| Error::Locked)?.clone();
         let documents = self.conn()?.query_row("SELECT count(*) FROM documents", [], |r| r.get(0))?;
-        Ok(VaultInfo { id: kf.id, name: kf.name, dir: self.dir.display().to_string(), created_at: kf.created_at, documents, disk_bytes: self.blobs.disk_usage() })
+        Ok(VaultInfo { id: kf.id, name: kf.name, dir: self.dir.display().to_string(), created_at: kf.created_at, documents, disk_bytes: self.disk_usage() })
     }
 }
 

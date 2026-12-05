@@ -25,6 +25,28 @@ fn werr(what: &str) -> impl Fn(windows::core::Error) -> Error + '_ {
     move |e| Error::Extract(format!("{what}: {}", e.message()))
 }
 
+/// Opening a PDF fails with a bare HRESULT for the two common cases; say what they mean.
+fn pdf_open_err(e: windows::core::Error) -> Error {
+    const WRONG_PASSWORD: u32 = 0x8007_052B;
+    if e.code().0 as u32 == WRONG_PASSWORD {
+        Error::Extract("this PDF is protected with a password".into())
+    } else if e.message().trim().is_empty() {
+        Error::Extract("this PDF is damaged or not a real PDF".into())
+    } else {
+        Error::Extract(format!("render pdf: {}", e.message()))
+    }
+}
+
+/// Decoding fails with "component not found" when no codec knows the bytes.
+fn image_open_err(e: windows::core::Error) -> Error {
+    const COMPONENT_NOT_FOUND: u32 = 0x8898_2F50;
+    if e.code().0 as u32 == COMPONENT_NOT_FOUND {
+        Error::Extract("this image is damaged or in a format Windows cannot read".into())
+    } else {
+        Error::Extract(format!("decode image: {}", e.message()))
+    }
+}
+
 fn to_stream(bytes: &[u8]) -> Result<InMemoryRandomAccessStream> {
     let e = werr("stream");
     let s = InMemoryRandomAccessStream::new().map_err(&e)?;
@@ -58,7 +80,7 @@ pub fn decode(bytes: &[u8]) -> Result<Image> {
     ensure_init();
     let e = werr("decode image");
     let stream = to_stream(bytes)?;
-    let decoder = BitmapDecoder::CreateAsync(&stream).map_err(&e)?.join().map_err(&e)?;
+    let decoder = BitmapDecoder::CreateAsync(&stream).and_then(|op| op.join()).map_err(image_open_err)?;
     let width = decoder.OrientedPixelWidth().map_err(&e)?;
     let height = decoder.OrientedPixelHeight().map_err(&e)?;
     Ok(Image { decoder, width, height })
@@ -143,7 +165,7 @@ pub fn render_pdf(bytes: &[u8], width: u32, max_pages: u32) -> Result<(u32, Vec<
     ensure_init();
     let e = werr("render pdf");
     let stream = to_stream(bytes)?;
-    let doc = PdfDocument::LoadFromStreamAsync(&stream).map_err(&e)?.join().map_err(&e)?;
+    let doc = PdfDocument::LoadFromStreamAsync(&stream).and_then(|op| op.join()).map_err(pdf_open_err)?;
     let count = doc.PageCount().map_err(&e)?;
     let mut pages = Vec::new();
     for i in 0..count.min(max_pages) {

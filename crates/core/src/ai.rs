@@ -50,7 +50,13 @@ pub struct Ai {
 /// Is this URL on the local machine? Only loopback hosts are accepted.
 pub fn is_loopback(url: &str) -> bool {
     let rest = url.strip_prefix("http://").unwrap_or("");
-    let host = rest.split(['/', ':']).next().unwrap_or("");
+    let authority = rest.split('/').next().unwrap_or("");
+    // An IPv6 host is in brackets and holds colons itself: "[::1]:11434".
+    let host = match authority.find(']') {
+        Some(end) if authority.starts_with('[') && matches!(authority[end + 1..].chars().next(), None | Some(':')) => &authority[..=end],
+        Some(_) => "",
+        None => authority.split(':').next().unwrap_or(""),
+    };
     matches!(host, "127.0.0.1" | "localhost" | "[::1]")
 }
 
@@ -303,6 +309,9 @@ mod tests {
         assert!(is_loopback("http://localhost:11434/"));
         assert!(!is_loopback("http://example.com:11434"));
         assert!(!is_loopback("https://127.0.0.1.evil.com"));
+        assert!(is_loopback("http://[::1]:11434"));
+        assert!(!is_loopback("http://[::1].evil.com:11434"));
+        assert!(!is_loopback("http://127.0.0.1@evil.com/"));
         assert!(Ai::new(AiConfig { url: "http://10.0.0.5:11434".into(), ..Default::default() }).is_err());
     }
 
