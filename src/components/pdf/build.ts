@@ -7,7 +7,7 @@ import { thaiFontUrl } from '@/lib/api';
 import type { FieldInfo } from './fields';
 import { drawShapedLine } from './shape';
 import { HIGHLIGHT, hexToRgb01, rotVec, type Annotation, type Asset, type EditorState, type PageItem } from './model';
-import { fetchBytes, rasterize, type Source } from './render';
+import { fetchBytes, openPdf, rasterize, renderInto, type Source } from './render';
 
 export { readFields, type FieldInfo } from './fields';
 
@@ -185,6 +185,16 @@ export async function buildPdf(input: BuildInput): Promise<Uint8Array> {
 
   // Anything else: a fresh file that holds only what is shown, so deleted and redacted content is gone.
   if (mainLib.getForm().getFields().length) mainLib.getForm().flatten();
+  // A redacted page is rasterized from a render. For pages of the main file with filled-in
+  // values, render the flattened file, so the new values are in the image as on screen.
+  let flatMain: Promise<Source> | null = null;
+  const renderForRaster = async (item: PageItem, c: HTMLCanvasElement, scale: number) => {
+    if (item.src.kind === 'pdf' && item.src.srcId === 'main' && Object.keys(input.formChanges).length) {
+      flatMain ??= mainLib.save().then(openPdf);
+      return renderInto(c, await flatMain, item.src.index, scale);
+    }
+    return input.renderPage(item, c, scale);
+  };
   const out = await PDFDocument.create();
   out.registerFontkit(fontkit);
   const drawer = new Drawer(out, input.assets);
@@ -207,7 +217,7 @@ export async function buildPdf(input: BuildInput): Promise<Uint8Array> {
     let ox = item.ox;
     let oy = item.oy;
     if (redactions.length) {
-      const jpeg = await rasterize(item, (c, scale) => input.renderPage(item, c, scale), redactions);
+      const jpeg = await rasterize(item, (c, scale) => renderForRaster(item, c, scale), redactions);
       const img = await out.embedJpg(jpeg);
       page = out.addPage([item.width, item.height]);
       page.drawImage(img, { x: 0, y: 0, width: item.width, height: item.height });
