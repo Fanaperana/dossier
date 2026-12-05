@@ -12,6 +12,8 @@ use serde::Serialize;
 use crate::error::{Error, Result};
 use crate::vault::Vault;
 
+mod font;
+
 #[derive(Clone, Debug, Serialize)]
 pub struct ExportReport {
     pub path: String,
@@ -91,7 +93,7 @@ fn merged_pdf(vault: &Vault, docs: &[(String, String)], out: &Path) -> Result<Ex
             upright_jpeg(&bytes).and_then(|j| image_doc(&j))
         } else if !d.text.trim().is_empty() {
             // Office and text files: their text on plain pages. The zip export keeps the original.
-            Ok(text_doc(&d.doc.title, &d.text))
+            text_doc(&d.doc.title, &d.text)
         } else {
             Err(format!(".{} files without text cannot become PDF pages; use a zip export", d.doc.ext))
         };
@@ -169,60 +171,71 @@ fn image_doc(jpeg: &[u8]) -> std::result::Result<Document, String> {
     Ok(doc)
 }
 
-/// Text on A4 pages in Helvetica 10 pt. Standard PDF fonts only cover Latin-1, so other
-/// characters print as `?`; the original file is in the zip export.
-fn text_doc(title: &str, text: &str) -> Document {
+/// Text on A4 pages, 10 pt, in the embedded Unicode font (Latin and Thai; other characters
+/// print as `?`). Lines wrap by measured width; long runs without spaces (Thai) break between
+/// characters, never before a zero-width mark. The original file is in the zip export.
+fn text_doc(title: &str, text: &str) -> std::result::Result<Document, String> {
     const LINE: f64 = 13.0;
-    const CHARS: usize = 100;
-    let mut lines = vec![title.to_string(), String::new()];
-    for para in text.lines() {
-        let mut cur = String::new();
-        for word in para.split_whitespace() {
-            if !cur.is_empty() && cur.chars().count() + word.chars().count() + 1 > CHARS {
-                lines.push(std::mem::take(&mut cur));
-            }
-            if !cur.is_empty() {
-                cur.push(' ');
-            }
-            cur.push_str(word);
-        }
-        lines.push(cur);
-    }
+    const SIZE: f64 = 10.0;
+    const LEFT: f64 = 48.0;
+    let mut font = font::TextFont::new();
+    let lines = wrap(&font, title, text, SIZE, PAGE_W - 2.0 * LEFT);
     let per_page = ((PAGE_H - 2.0 * 48.0) / LINE) as usize;
     let mut doc = Document::with_version("1.5");
-    let font = doc.add_object(dictionary! { "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica", "Encoding" => "WinAnsiEncoding" });
-    let pages_id = doc.new_object_id();
-    let mut kids = Vec::new();
+    let mut streams = Vec::new();
     for chunk in lines.chunks(per_page.max(1)) {
-        let mut content = format!("BT /F1 10 Tf {LINE} TL 48 {:.2} Td ", PAGE_H - 48.0);
+        let mut content = format!("BT /F1 {SIZE} Tf {LINE} TL {LEFT} {:.2} Td ", PAGE_H - 48.0);
         for l in chunk {
-            // Latin-1 bytes, PDF string escapes; everything else becomes '?'.
-            let mut s = String::new();
-            for c in l.chars() {
-                match c {
-                    '(' | ')' | '\\' => {
-                        s.push('\\');
-                        s.push(c);
-                    }
-                    c if (c as u32) < 256 && !c.is_control() => s.push(c),
-                    _ => s.push('?'),
-                }
-            }
-            content.push_str(&format!("({s}) Tj T* "));
+            content.push_str(&font.encode(l));
+            content.push_str(" Tj T* ");
         }
         content.push_str("ET");
-        let bytes: Vec<u8> = content.chars().map(|c| c as u32 as u8).collect();
-        let contents = doc.add_object(Stream::new(dictionary! {}, bytes));
+        streams.push(content);
+    }
+    let font_id = font.embed(&mut doc)?;
+    let pages_id = doc.new_object_id();
+    let mut kids = Vec::new();
+    for content in streams {
+        let contents = doc.add_object(Stream::new(dictionary! {}, content.into_bytes()));
         kids.push(Object::Reference(doc.add_object(dictionary! {
             "Type" => "Page", "Parent" => pages_id, "MediaBox" => vec![0.into(), 0.into(), PAGE_W.into(), PAGE_H.into()],
-            "Resources" => dictionary! { "Font" => dictionary! { "F1" => font } }, "Contents" => contents,
+            "Resources" => dictionary! { "Font" => dictionary! { "F1" => font_id } }, "Contents" => contents,
         })));
     }
     let count = kids.len() as i64;
     doc.objects.insert(pages_id, Object::Dictionary(dictionary! { "Type" => "Pages", "Kids" => kids, "Count" => count }));
     let catalog = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
     doc.trailer.set("Root", catalog);
-    doc
+    Ok(doc)
+}
+
+/// The title, a blank line, then the text wrapped to `max_w` points.
+fn wrap(font: &font::TextFont, title: &str, text: &str, size: f64, max_w: f64) -> Vec<String> {
+    let width = |s: &str| s.chars().map(|c| font.width(c, size)).sum::<f64>();
+    let mut lines = Vec::new();
+    for para in [title, ""].into_iter().chain(text.lines()) {
+        let mut cur = String::new();
+        for word in para.split_whitespace() {
+            let joined = if cur.is_empty() { word.to_string() } else { format!("{cur} {word}") };
+            if width(&joined) <= max_w {
+                cur = joined;
+                continue;
+            }
+            if !cur.is_empty() {
+                lines.push(std::mem::take(&mut cur));
+            }
+            // A word wider than the line: break between characters, keeping marks with their base.
+            for c in word.chars() {
+                let w = font.width(c, size);
+                if !cur.is_empty() && w > 0.0 && width(&cur) + w > max_w {
+                    lines.push(std::mem::take(&mut cur));
+                }
+                cur.push(c);
+            }
+        }
+        lines.push(cur);
+    }
+    lines
 }
 
 /// Keys a page can inherit from its parent page tree.
@@ -308,12 +321,56 @@ mod tests {
     #[test]
     fn text_pages_flow_and_escape() {
         let long = "word (x) ".repeat(2000);
-        let doc = text_doc("Letter", &long);
+        let doc = text_doc("Letter", &long).unwrap();
         assert!(doc.get_pages().len() >= 2);
         let mut m = merge(vec![doc]).unwrap();
         let mut buf = Vec::new();
         m.save_to(&mut buf).unwrap();
         assert!(Document::load_mem(&buf).is_ok());
+    }
+
+    /// A fake Word file with the given paragraphs.
+    pub(crate) fn fake_docx(paras: &[&str]) -> Vec<u8> {
+        let body: String = paras.iter().map(|p| format!("<w:p><w:r><w:t>{p}</w:t></w:r></w:p>")).collect();
+        let mut buf = std::io::Cursor::new(Vec::new());
+        let mut z = zip::ZipWriter::new(&mut buf);
+        z.start_file("word/document.xml", zip::write::SimpleFileOptions::default()).unwrap();
+        z.write_all(format!(r#"<w:document xmlns:w="x"><w:body>{body}</w:body></w:document>"#).as_bytes()).unwrap();
+        z.finish().unwrap();
+        buf.into_inner()
+    }
+
+    #[test]
+    fn office_text_keeps_thai_and_latin() {
+        let (dir, v) = crate::vault::test_vault();
+        let thai = "ทะเบียนบ้าน นายสมชาย ใจดี เลขที่ 99/1 ถนนสุขุมวิท กรุงเทพมหานคร";
+        let docx = fake_docx(&["House registration for a fake person", thai, "Café déjà vu, Łódź – “quoted”"]);
+        let id = crate::files::import_bytes(&v, &crate::change::Actor::User, "registration.docx", docx, None).unwrap();
+        let out = dir.path().join("out.pdf");
+        let r = export(&v, &[(id, "Registration".into())], &out, "pdf").unwrap();
+        assert_eq!((r.files, r.pages), (1, 1), "skipped: {:?}", r.skipped);
+        let bytes = std::fs::read(&out).unwrap();
+        let text = pdf_extract::extract_text_from_mem(&bytes).unwrap();
+        let squash = |s: &str| s.chars().filter(|c| !c.is_whitespace()).collect::<String>();
+        assert!(squash(&text).contains(&squash(thai)), "Thai lost: {text}");
+        assert!(text.contains("Łódź") && text.contains("“quoted”"), "Latin lost: {text}");
+        assert!(!text.contains('?'), "replacement characters: {text}");
+        // The font is a subset: far smaller than the 47 KB bundled file.
+        assert!(bytes.len() < 30_000, "PDF is {} bytes", bytes.len());
+    }
+
+    #[test]
+    fn long_thai_runs_wrap_inside_the_page() {
+        let font = font::TextFont::new();
+        let run = "กรุงเทพมหานครอมรรัตนโกสินทร์".repeat(20);
+        let lines = wrap(&font, "T", &run, 10.0, 499.0);
+        assert!(lines.len() > 3);
+        for l in &lines {
+            assert!(l.chars().map(|c| font.width(c, 10.0)).sum::<f64>() <= 499.0 + 0.01);
+            // No line starts with a zero-width mark.
+            assert!(l.chars().next().is_none_or(|c| font.width(c, 10.0) > 0.0), "{l}");
+        }
+        assert_eq!(lines[2..].concat(), run);
     }
 
     #[test]
