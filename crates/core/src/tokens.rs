@@ -76,11 +76,23 @@ pub fn create(vault: &Vault, name: &str, scope: &Scope, expires_at: Option<&str>
         Some(e) => Some(crate::parse_date(e).ok_or_else(|| Error::Invalid(format!("{e} is not a date")))?.to_string()),
         None => None,
     };
-    let scope = Scope {
-        tags_any: scope.tags_any.iter().map(|t| crate::docs::normalize_tag(t)).filter(|t| !t.is_empty()).collect(),
-        types_any: scope.types_any.iter().map(|t| crate::doctypes::normalize(t).to_string()).collect(),
-        ..scope.clone()
-    };
+    // A limit entry that means nothing must not be dropped: an empty list is "all documents".
+    let mut tags_any = Vec::new();
+    for t in &scope.tags_any {
+        let n = crate::docs::normalize_tag(t);
+        if n.is_empty() {
+            return Err(Error::Invalid(format!("\"{t}\" is not a tag")));
+        }
+        tags_any.push(n);
+    }
+    let mut types_any = Vec::new();
+    for t in &scope.types_any {
+        // Not `normalize`: it maps an unknown name to "other", which would widen nothing but
+        // silently change what the user asked for.
+        let n = crate::doctypes::known(t).ok_or_else(|| Error::Invalid(format!("\"{t}\" is not a document type")))?;
+        types_any.push(n.to_string());
+    }
+    let scope = Scope { tags_any, types_any, ..scope.clone() };
     let secret = format!("{PREFIX}{}", hex::encode(crate::crypto::random_bytes::<24>()));
     let id = uuid::Uuid::new_v4().to_string();
     vault.conn()?.execute(
@@ -137,6 +149,22 @@ mod tests {
         assert!(verify(&v, &secret).is_err());
         let audit = crate::change::audit_log(&v, 5).unwrap();
         assert!(audit.iter().all(|a| a.detail.as_deref().is_none_or(|d| !d.contains(&secret))));
+    }
+
+    #[test]
+    fn a_limit_that_means_nothing_is_refused_not_widened() {
+        let (_d, v) = crate::vault::test_vault();
+        let make = |scope: Scope| apply(&v, &Actor::User, Change::CreateToken { name: "t".into(), scope, expires_at: None });
+        for tag in ["#", "# #", "   ", ""] {
+            let r = make(Scope { tags_any: vec!["tax".into(), tag.into()], ..Default::default() });
+            assert!(matches!(r, Err(Error::Invalid(_))), "tag {tag:?} must be refused");
+        }
+        let r = make(Scope { types_any: vec!["pasport".into()], ..Default::default() });
+        assert!(matches!(r, Err(Error::Invalid(ref m)) if m.contains("pasport")));
+        assert!(list(&v).unwrap().is_empty(), "no token was made");
+        let ok = make(Scope { tags_any: vec!["# #Tax".into()], types_any: vec!["Tax Form".into(), "other".into()], ..Default::default() }).unwrap();
+        let t = verify(&v, ok["token"].as_str().unwrap()).unwrap();
+        assert_eq!((t.scope.tags_any, t.scope.types_any), (vec!["tax".to_string()], vec!["tax_form".to_string(), "other".to_string()]));
     }
 
     #[test]

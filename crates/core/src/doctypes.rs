@@ -69,8 +69,13 @@ pub fn get(id: &str) -> Option<&'static DocType> {
 
 /// Normalize an id from the AI or the user to a known type id.
 pub fn normalize(id: &str) -> &'static str {
+    known(id).unwrap_or("other")
+}
+
+/// The known type id for `id` (any case, spaces or `-` for `_`), or `None` if there is none.
+pub fn known(id: &str) -> Option<&'static str> {
     let id = id.trim().to_lowercase().replace([' ', '-'], "_");
-    get(&id).map(|t| t.id).unwrap_or("other")
+    get(&id).map(|t| t.id)
 }
 
 /// Types that prove a fact, e.g. `"address"`.
