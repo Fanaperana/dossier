@@ -228,7 +228,7 @@ Measured on Windows (RTX 3060, `qwen3-vl:8b-instruct` + `qwen3:8b`):
 | Phone photos, clean: all three | 64% | 73% |
 | Phone photos (4 folders, 44 files): time per file | 4.5 s | 9.9 s |
 
-Installer sizes (Linux, measured): `.deb` 19.8 MB, AppImage 93.4 MB, release binary 34.6 MB (Tesseract with its English and Thai models included; pdfium adds 8 MB next to it).
+Installer sizes (measured): Windows NSIS 15.3 MB, MSI 19.7 MB (program 36.9 MB); Linux `.deb` 19.9 MB, AppImage 93.5 MB (program 34.8 MB). The program includes Tesseract with its English and Thai models; pdfium (8 MB) ships next to it. macOS sizes: see the CI installer artifacts.
 
 ## Known limits
 
