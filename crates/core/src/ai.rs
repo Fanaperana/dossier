@@ -2,7 +2,9 @@
 //! Only loopback addresses are allowed, so documents never leave the PC.
 
 use std::collections::BTreeMap;
-use std::time::Duration;
+use std::net::{TcpStream, ToSocketAddrs};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use base64::Engine;
 use serde::{Deserialize, Serialize};
@@ -10,6 +12,37 @@ use serde_json::{json, Value};
 
 use crate::error::{Error, Result};
 use crate::model::Guess;
+
+pub mod ground;
+
+/// What Settings and every AI error say when nothing answers at the AI address.
+pub const NOT_RUNNING: &str = "Local AI is not running. Start Ollama, or turn local AI off.";
+/// How long a reachability answer is reused. Short, so starting Ollama is noticed quickly.
+const REACH_TTL: Duration = Duration::from_secs(10);
+/// Ollama on this PC accepts a connection in well under this, even on a busy PC; a closed
+/// port on Windows takes about 2 s to refuse, which made every search wait.
+const CONNECT_TIMEOUT: Duration = Duration::from_millis(1000);
+
+/// The last reachability answer per AI address.
+static REACH: Mutex<Vec<(String, bool, Instant)>> = Mutex::new(Vec::new());
+
+fn remember_reach(url: &str, ok: bool) {
+    if let Ok(mut r) = REACH.lock() {
+        r.retain(|(u, _, _)| u != url);
+        r.push((url.to_string(), ok, Instant::now()));
+    }
+}
+
+/// `host:port` of an http URL (port 80 when none is given).
+fn host_port(url: &str) -> Option<String> {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    let auth = rest.split(['/', '?', '#']).next()?;
+    if auth.is_empty() {
+        return None;
+    }
+    let has_port = if auth.starts_with('[') { auth.contains("]:") } else { auth.contains(':') };
+    Some(if has_port { auth.to_string() } else { format!("{auth}:80") })
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct AiConfig {
@@ -57,7 +90,12 @@ impl Ai {
         if !is_loopback(&cfg.url) {
             return Err(Error::Invalid("the AI address must be on this PC (http://127.0.0.1 or http://localhost)".into()));
         }
-        let agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(300))).http_status_as_error(false).build().into();
+        let agent = ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(300)))
+            .timeout_connect(Some(Duration::from_secs(2)))
+            .http_status_as_error(false)
+            .build()
+            .into();
         Ok(Ai { cfg, agent })
     }
 
@@ -65,9 +103,35 @@ impl Ai {
         &self.cfg
     }
 
+    /// Does something accept connections at the AI address? A quick TCP connect, cached for a
+    /// few seconds, so callers with a fallback (search) do not wait on a stopped Ollama.
+    /// Calls that need the AI (`post`) do not use it: they try, and a refused connection
+    /// is reported in plain words.
+    pub fn reachable(&self) -> bool {
+        let url = self.cfg.url.trim_end_matches('/');
+        if let Ok(r) = REACH.lock()
+            && let Some((_, ok, at)) = r.iter().find(|(u, _, _)| u == url)
+            && at.elapsed() < REACH_TTL
+        {
+            return *ok;
+        }
+        let ok = host_port(url)
+            .and_then(|hp| hp.to_socket_addrs().ok())
+            .is_some_and(|mut addrs| addrs.any(|a| a.ip().is_loopback() && TcpStream::connect_timeout(&a, CONNECT_TIMEOUT).is_ok()));
+        remember_reach(url, ok);
+        ok
+    }
+
     fn post(&self, path: &str, body: &Value) -> Result<Value> {
         let url = format!("{}{}", self.cfg.url.trim_end_matches('/'), path);
-        let mut resp = self.agent.post(&url).send_json(body).map_err(|e| Error::Ai(format!("cannot reach Ollama at {}: {e}", self.cfg.url)))?;
+        let mut resp = self.agent.post(&url).send_json(body).map_err(|e| {
+            // (A closed port on Windows is refused only after about 2 s: that is a connect timeout.)
+            if matches!(e, ureq::Error::Io(_) | ureq::Error::ConnectionFailed | ureq::Error::HostNotFound | ureq::Error::Timeout(ureq::Timeout::Connect)) {
+                remember_reach(self.cfg.url.trim_end_matches('/'), false);
+                return Error::Ai(NOT_RUNNING.into());
+            }
+            Error::Ai(format!("no answer from Ollama at {}: {e}", self.cfg.url))
+        })?;
         let status = resp.status().as_u16();
         let v: Value = resp.body_mut().read_json().map_err(|e| Error::Ai(format!("bad reply from Ollama: {e}")))?;
         if status >= 400 {
@@ -79,8 +143,12 @@ impl Ai {
     pub fn status(&self) -> AiStatus {
         let url = format!("{}/api/tags", self.cfg.url.trim_end_matches('/'));
         let models: Result<Vec<String>> = (|| {
-            let mut r = self.agent.get(&url).call().map_err(|e| Error::Ai(e.to_string()))?;
-            let v: Value = r.body_mut().read_json().map_err(|e| Error::Ai(e.to_string()))?;
+            if !self.reachable() {
+                return Err(Error::Ai(NOT_RUNNING.into()));
+            }
+            let not_ollama = |_| Error::Ai(format!("Something answers at {}, but it is not Ollama. Check the address.", self.cfg.url));
+            let mut r = self.agent.get(&url).call().map_err(not_ollama)?;
+            let v: Value = r.body_mut().read_json().map_err(not_ollama)?;
             Ok(v["models"].as_array().into_iter().flatten().filter_map(|m| m["name"].as_str().map(String::from)).collect())
         })();
         match models {
@@ -95,7 +163,13 @@ impl Ai {
                     error: None,
                 }
             }
-            Err(e) => AiStatus { reachable: false, models: vec![], text_ready: false, vision_ready: false, embed_ready: false, error: Some(e.to_string()) },
+            Err(e) => {
+                let error = match e {
+                    Error::Ai(m) => m,
+                    e => e.to_string(),
+                };
+                AiStatus { reachable: false, models: vec![], text_ready: false, vision_ready: false, embed_ready: false, error: Some(error) }
+            }
         }
     }
 
@@ -110,7 +184,8 @@ impl Ai {
         // The instructions go in the user turn: with a system turn, qwen3-vl starts to "think"
         // despite `think: false` and spends the whole output budget before any JSON.
         let mut msg = json!({ "role": "user", "content": format!("{}\n\n---\n{user}", system_prompt()) });
-        let model = if use_vision && !images.is_empty() {
+        let saw_image = use_vision && !images.is_empty();
+        let model = if saw_image {
             let b64: Vec<String> = images.iter().take(1).map(|i| base64::engine::general_purpose::STANDARD.encode(i)).collect();
             msg["images"] = json!(b64);
             &self.cfg.vision_model
@@ -134,7 +209,10 @@ impl Ai {
             r => r?,
         };
         let content = v["message"]["content"].as_str().unwrap_or_default();
-        parse_guess(content)
+        let mut g = parse_guess(content)?;
+        // Dates, numbers and the country must be printed in the file, not guessed.
+        ground::ground(&mut g, text, saw_image);
+        Ok(g)
     }
 
     /// Should a file go to the vision model? Only when the text alone is not enough: photos,
@@ -305,6 +383,26 @@ mod tests {
         assert!(!is_loopback("http://[::1].evil.com:11434"));
         assert!(!is_loopback("http://127.0.0.1@evil.com/"));
         assert!(Ai::new(AiConfig { url: "http://10.0.0.5:11434".into(), ..Default::default() }).is_err());
+    }
+
+    #[test]
+    fn a_stopped_ollama_fails_fast_in_plain_words_and_is_cached() {
+        assert_eq!(host_port("http://127.0.0.1:11434/").as_deref(), Some("127.0.0.1:11434"));
+        assert_eq!(host_port("http://localhost").as_deref(), Some("localhost:80"));
+        assert_eq!(host_port("http://[::1]:11434").as_deref(), Some("[::1]:11434"));
+        // A port nothing listens on (bound, then released).
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let ai = Ai::new(AiConfig { url: format!("http://127.0.0.1:{port}"), ..Default::default() }).unwrap();
+        let t = Instant::now();
+        let st = ai.status();
+        assert!(!st.reachable);
+        assert_eq!(st.error.as_deref(), Some(NOT_RUNNING));
+        assert!(t.elapsed() < Duration::from_millis(1500), "first check took {:?}", t.elapsed());
+        let t = Instant::now();
+        assert!(!ai.reachable());
+        assert!(t.elapsed() < Duration::from_millis(50), "cached check took {:?}", t.elapsed());
+        // A call that needs the AI says so in the same plain words.
+        assert!(ai.embed("passport", true).unwrap_err().to_string().contains(NOT_RUNNING));
     }
 
     #[test]

@@ -15,6 +15,7 @@ const ITEM_STATE: Record<ItemCheck['state'], { label: string; tone: Tone; icon: 
   expired: { label: 'Expired', tone: 'red', icon: CircleX },
   too_old: { label: 'Too old', tone: 'amber', icon: CalendarClock },
   expires_soon: { label: 'Expires too soon', tone: 'amber', icon: TriangleAlert },
+  needs_date: { label: 'Needs a date', tone: 'amber', icon: CalendarClock },
 };
 
 const PROVES = ['identity', 'address', 'income', 'status', 'education', 'ownership', 'nationality'];

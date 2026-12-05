@@ -139,7 +139,7 @@ export function SettingsPage() {
             </datalist>
             <div className="flex items-center gap-2 text-[12.5px]">
               {checking ? <LoaderCircle className="size-4 animate-spin text-faint" /> : status?.reachable ? <CircleCheck className="size-4 text-green" /> : <CircleAlert className="size-4 text-red" />}
-              <span className="flex-1 text-muted-foreground">{status?.reachable ? `Ollama is running with ${status.models.length} models.` : status?.error ?? 'Checking…'}</span>
+              <span className="flex-1 text-muted-foreground">{!status ? 'Checking…' : status.reachable ? `Ollama is running with ${status.models.length} models.` : (status.error ?? 'Local AI is not running. Start Ollama, or turn local AI off.')}</span>
               <Button onClick={() => void check()}>Check again</Button>
             </div>
           </Card>

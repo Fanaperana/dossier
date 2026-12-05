@@ -96,7 +96,7 @@ function WorkerStatus() {
         <div className="font-medium">{PHASE[progress.phase] ?? progress.phase}</div>
         <div className="truncate text-faint">
           {progress.phase === 'sweeping' ? plural(progress.swept_files, 'file') + ' seen' : progress.current ?? ''}
-          {progress.queued > 1 && progress.phase !== 'sweeping' ? ` · ${progress.queued} left` : ''}
+          {progress.queued > 0 && progress.phase !== 'sweeping' ? ` · ${progress.queued} waiting` : ''}
         </div>
       </div>
     </button>

@@ -85,7 +85,77 @@ If something is missing or expired, say so and what to do.",
     finish(vault, "I could not finish in a few steps. Try a more specific question.".into(), seen_docs, seen_pages, steps)
 }
 
+/// The line added under an answer whose dates or numbers are not in the documents it read.
+pub const CHECK_LINE: &str = "Check this in the document";
+
+/// Dates and numbers in an answer that none of the documents it read hold (in their stored
+/// facts or their text). An 8B model can misread a question or mix up two documents; this
+/// catches the values it could not have read. Years alone and small counts ("45 days") are
+/// not checked.
+pub fn unsupported_values(vault: &Vault, answer: &str, docs: &[String]) -> Result<Vec<String>> {
+    if docs.is_empty() {
+        return Ok(vec![]);
+    }
+    let mut known = format!("{}\n", crate::today());
+    for id in docs {
+        let Ok(d) = crate::docs::get(vault, id) else { continue };
+        let s = &d.doc;
+        for v in [Some(&s.title), s.holder.as_ref(), s.doc_number.as_ref(), s.issuer.as_ref(), s.issue_date.as_ref(), s.expiry_date.as_ref()].into_iter().flatten() {
+            known.push_str(v);
+            known.push('\n');
+        }
+        for (k, v) in &d.fields {
+            known.push_str(&format!("{k}: {v}\n"));
+        }
+        known.push_str(&d.summary);
+        known.push('\n');
+        known.push_str(&d.notes);
+        known.push('\n');
+        known.push_str(&d.text);
+        known.push('\n');
+    }
+    let ev = crate::ai::ground::Evidence::of(&known);
+    let answer = crate::ai::ground::normalize_digits(answer);
+    let mut out = Vec::new();
+    let (dates, _) = crate::ai::ground::dates_in(&answer);
+    let mut dates: Vec<_> = dates.into_iter().filter(|d| !ev.supports_date(*d)).collect();
+    dates.sort();
+    out.extend(dates.iter().map(|(y, m, d)| format!("{y:04}-{m:02}-{d:02}")));
+    let date_digits: Vec<String> = dates_digits(&answer);
+    for (n, _) in crate::ai::ground::number_groups(&answer) {
+        if n.len() >= 5 && !date_digits.contains(&n) && !ev.has_number(&n) && !out.contains(&n) {
+            out.push(n);
+        }
+    }
+    // Document numbers with letters (A12345678, D1234567).
+    for w in answer.split(|c: char| !c.is_alphanumeric()) {
+        let digits = w.chars().filter(char::is_ascii_digit).count();
+        if w.len() >= 6 && digits >= 4 && digits < w.len() && !ev.supports_doc_number(w) && !out.iter().any(|o| o == w) {
+            out.push(w.to_string());
+        }
+    }
+    Ok(out)
+}
+
+/// Digit groups that are printed dates in a text (`2031-03-14` gives "20310314" when written
+/// as 2031.03.14), so a date is not reported twice as a number.
+fn dates_digits(text: &str) -> Vec<String> {
+    crate::ai::ground::number_groups(text).into_iter().filter(|(_, parts)| parts.len() == 3).map(|(n, _)| n).collect()
+}
+
+/// Add the check line to an answer when it states values the documents do not hold.
+fn checked(vault: &Vault, answer: String, docs: &[String]) -> String {
+    match unsupported_values(vault, &answer, docs) {
+        Ok(bad) if !bad.is_empty() => {
+            let list = bad.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
+            format!("{answer}\n\n> **{CHECK_LINE}:** {list} is not in the documents I read.")
+        }
+        _ => answer,
+    }
+}
+
 fn finish(vault: &Vault, answer: String, docs: Vec<String>, pages: Vec<String>, steps: Vec<String>) -> Result<Answer> {
+    let answer = checked(vault, answer, &docs);
     // Documents the answer names come first.
     let mut all = crate::docs::list(vault, &DocFilter { only: Some(docs), ..Default::default() })?;
     let lower = answer.to_lowercase();
@@ -280,6 +350,30 @@ pub fn clip_idea(ai: Option<&Ai>, text: &str) -> ClipIdea {
 
 #[cfg(test)]
 mod tests {
+    use crate::change::{apply, Actor, Change};
+    use crate::model::DocPatch;
+
+    #[test]
+    fn an_answer_with_values_not_in_the_documents_gets_a_check_line() {
+        let (_d, v) = crate::vault::test_vault();
+        let pass = crate::docs::insert_for_test(&v, "PASSPORT UNITED STATES OF AMERICA Passport No. A12345678 Date of expiration 14 MAR 2031", "passport");
+        let patch = DocPatch { expiry_date: Some("2031-03-14".into()), doc_number: Some("A12345678".into()), ..Default::default() };
+        apply(&v, &Actor::User, Change::UpdateDoc { id: pass.clone(), patch }).unwrap();
+        let seen = vec![pass.clone()];
+        let ask = |answer: &str| super::finish(&v, answer.into(), seen.clone(), vec![], vec![]).unwrap();
+        // Right values, in other printed forms: no warning, and the link stays.
+        let ok = ask("Your **US passport** (A 1234 5678) expires on **14 March 2031**, in about 5 years. Renew 6 months before.");
+        assert!(!ok.answer.contains(super::CHECK_LINE), "{}", ok.answer);
+        assert_eq!(ok.docs.len(), 1);
+        // A misread date and a wrong number: warned, links kept.
+        let bad = ask("Your passport A12345679 expires on 2031-04-14.");
+        assert!(bad.answer.contains(super::CHECK_LINE), "{}", bad.answer);
+        assert!(bad.answer.contains("2031-04-14") && bad.answer.contains("A12345679"));
+        assert_eq!(bad.docs[0].id, pass);
+        // No document read: nothing to check against.
+        assert!(!super::finish(&v, "Today is 2031-04-14.".into(), vec![], vec![], vec![]).unwrap().answer.contains(super::CHECK_LINE));
+    }
+
     #[test]
     fn clip_fallback_without_ai() {
         let i = super::clip_idea(None, "\n  A12345678\n");

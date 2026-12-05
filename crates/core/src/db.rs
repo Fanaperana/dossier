@@ -192,6 +192,15 @@ const MIGRATIONS: &[&str] = &[
     );
     CREATE INDEX doc_versions_doc ON doc_versions(doc_id);
     "#,
+    // 3: titles the user (or a page) chose, and files the user deleted from the vault
+    r#"
+    ALTER TABLE documents ADD COLUMN title_locked INTEGER NOT NULL DEFAULT 0;
+    -- BLAKE3 of a deleted document's file: a sweep does not offer that file again.
+    CREATE TABLE deleted_files (
+        hash TEXT PRIMARY KEY,
+        deleted_at TEXT NOT NULL
+    );
+    "#,
 ];
 
 fn migrate(conn: &Connection) -> Result<()> {

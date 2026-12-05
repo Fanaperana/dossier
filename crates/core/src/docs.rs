@@ -72,6 +72,10 @@ pub fn insert(vault: &Vault, nd: NewDoc) -> Result<String> {
     let id = uuid::Uuid::new_v4().to_string();
     let now = crate::now();
     let title = if g.title.trim().is_empty() { stem(&nd.file_name) } else { g.title.trim().to_string() };
+    // A title given with the file (a page saved as Word, a part cut from a PDF, a paste the user
+    // named) is the user's: the AI may fill in facts later but not rename it. Inbox files
+    // (with a source path) and AI titles stay open to a better AI title.
+    let title_locked = g.source != "ai" && !g.title.trim().is_empty() && nd.source_path.is_none();
     let ai_state = if g.source == "ai" { "done" } else { "pending" };
     let conn = vault.conn()?;
     let tx = conn.unchecked_transaction()?;
@@ -108,6 +112,9 @@ pub fn insert(vault: &Vault, nd: NewDoc) -> Result<String> {
     )?;
     write_tags(&tx, &id, &g.tags)?;
     reindex(&tx, &id)?;
+    tx.execute("UPDATE documents SET title_locked = ?2 WHERE id = ?1", params![id, title_locked])?;
+    // Added again on purpose: a later sweep may offer this file again.
+    tx.execute("DELETE FROM deleted_files WHERE hash = ?1", [&hash])?;
     tx.commit()?;
     Ok(id)
 }
@@ -118,7 +125,9 @@ pub fn apply_guess(vault: &Vault, id: &str, g: &Guess, embedding: Option<&[f32]>
     let cur = get_with(&conn, id)?;
     let keep = |old: &Option<String>, new: &Option<String>| old.clone().filter(|s| !s.is_empty()).or_else(|| new.clone().filter(|s| !s.trim().is_empty()));
     let doc_type = if cur.doc.doc_type == "other" { crate::doctypes::normalize(&g.doc_type).to_string() } else { cur.doc.doc_type.clone() };
-    let title = if cur.doc.title == stem(&cur.doc.file_name) && !g.title.trim().is_empty() { g.title.trim().to_string() } else { cur.doc.title.clone() };
+    let locked: bool = conn.query_row("SELECT title_locked FROM documents WHERE id = ?1", [id], |r| r.get(0))?;
+    let plain = cur.doc.title.trim().is_empty() || cur.doc.title == stem(&cur.doc.file_name);
+    let title = if !locked && plain && !g.title.trim().is_empty() { g.title.trim().to_string() } else { cur.doc.title.clone() };
     let mut fields = g.fields.clone();
     fields.extend(cur.fields.clone());
     let tx = conn.unchecked_transaction()?;
@@ -245,6 +254,8 @@ pub fn update(vault: &Vault, id: &str, p: &DocPatch) -> Result<()> {
             return Err(Error::Invalid("the title cannot be empty".into()));
         }
         set("title", Some(t.trim().to_string()))?;
+        // A title the user typed is never replaced by a later AI run.
+        tx.execute("UPDATE documents SET title_locked = 1 WHERE id = ?1", [id])?;
     }
     if let Some(t) = &p.doc_type {
         set("doc_type", Some(crate::doctypes::normalize(t).to_string()))?;
@@ -374,9 +385,14 @@ pub fn delete(vault: &Vault, id: &str) -> Result<()> {
             st.query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<std::result::Result<_, _>>()?
         };
         let tx = conn.unchecked_transaction()?;
+        // Remember the file (and its earlier versions) so a sweep does not offer it again.
+        // Adding it by hand still works: `inbox::add_files`, drop or paste.
+        let now = crate::now();
+        tx.execute("INSERT OR IGNORE INTO deleted_files(hash, deleted_at) SELECT hash, ?2 FROM documents WHERE id = ?1", params![id, now])?;
+        tx.execute("INSERT OR IGNORE INTO deleted_files(hash, deleted_at) SELECT hash, ?2 FROM doc_versions WHERE doc_id = ?1", params![id, now])?;
         tx.execute("DELETE FROM documents_fts WHERE id = ?1", [id])?;
         tx.execute("DELETE FROM documents WHERE id = ?1", [id])?;
-        tx.execute("UPDATE candidates SET state = 'pending', doc_id = NULL WHERE doc_id = ?1", [id])?;
+        tx.execute("UPDATE candidates SET state = 'ignored', doc_id = NULL, reason = ?2 WHERE doc_id = ?1", params![id, DELETED_REASON])?;
         tx.commit()?;
         let mut names: Vec<String> = [Some(blob), thumb, view].into_iter().flatten().collect();
         names.extend(old.into_iter().flat_map(|(b, t)| [Some(b), t]).flatten());
@@ -435,6 +451,14 @@ pub fn facets(vault: &Vault) -> Result<Facets> {
         starred: conn.query_row("SELECT count(*) FROM documents WHERE starred = 1", [], |r| r.get(0))?,
         inbox: conn.query_row("SELECT count(*) FROM candidates WHERE state = 'pending'", [], |r| r.get(0))?,
     })
+}
+
+/// The Inbox note on a file whose document was deleted.
+pub const DELETED_REASON: &str = "you deleted this from the vault";
+
+/// Was a file with these bytes deleted from the vault?
+pub fn was_deleted(conn: &Connection, hash: &str) -> Result<bool> {
+    Ok(conn.query_row("SELECT count(*) FROM deleted_files WHERE hash = ?1", [hash], |r| r.get::<_, i64>(0))? > 0)
 }
 
 pub fn stem(file_name: &str) -> String {
@@ -505,6 +529,35 @@ mod tests {
         assert_eq!(get(&v, &id).unwrap().doc.tags, vec!["house", "proof-of-address"]);
         assert_eq!(facets(&v).unwrap().expired, 1);
         assert!(crate::change::audit_log(&v, 10).unwrap().len() >= 3);
+    }
+
+    #[test]
+    fn the_ai_does_not_rename_a_chosen_title() {
+        let (_d, v) = crate::vault::test_vault();
+        let ai = Guess { title: "Visa checklist - Jane Sample".into(), doc_type: "letter".into(), source: "ai".into(), confidence: 0.9, ..Default::default() };
+        let new = |name: &str, title: &str, source_path: Option<&str>| {
+            let guess = Some(Guess { title: title.into(), source: "keywords".into(), ..Default::default() });
+            let nd = NewDoc { file_name: name.into(), ext: "docx".into(), mime: "x".into(), bytes: name.as_bytes().to_vec(), thumb: None, view: None, pages: 1, text: String::new(), source_path: source_path.map(String::from), guess };
+            insert(&v, nd).unwrap()
+        };
+        // "Save to vault as Word" from a page titled "Untitled": the page title stays.
+        let page = new("Untitled.docx", "Untitled", None);
+        apply_guess(&v, &page, &ai, None).unwrap();
+        assert_eq!(get(&v, &page).unwrap().doc.title, "Untitled");
+        assert_eq!(get(&v, &page).unwrap().doc.doc_type, "letter", "the AI still fills in the facts");
+        // A file from the Inbox named only by its file name gets the AI title.
+        let swept = new("scan_0001.docx", "scan 0001", Some("C:/x/scan_0001.docx"));
+        apply_guess(&v, &swept, &ai, None).unwrap();
+        assert_eq!(get(&v, &swept).unwrap().doc.title, "Visa checklist - Jane Sample");
+        // Added with no title: it is named after the file, and the AI may name it.
+        let pasted = new("Pasted file.docx", "", None);
+        apply_guess(&v, &pasted, &ai, None).unwrap();
+        assert_eq!(get(&v, &pasted).unwrap().doc.title, "Visa checklist - Jane Sample");
+        // A title the user typed (even the file name) stays.
+        let typed = new("notes.docx", "", None);
+        apply(&v, &Actor::User, Change::UpdateDoc { id: typed.clone(), patch: DocPatch { title: Some("notes".into()), ..Default::default() } }).unwrap();
+        apply_guess(&v, &typed, &ai, None).unwrap();
+        assert_eq!(get(&v, &typed).unwrap().doc.title, "notes");
     }
 
     #[test]

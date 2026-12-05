@@ -163,7 +163,7 @@ export interface Pack {
 
 export interface ItemCheck {
   item: PackItem;
-  state: 'ok' | 'missing' | 'expired' | 'too_old' | 'expires_soon';
+  state: 'ok' | 'missing' | 'expired' | 'too_old' | 'expires_soon' | 'needs_date';
   problem: string | null;
   chosen: DocSummary | null;
   picked_by_user: boolean;

@@ -123,7 +123,8 @@ pub fn search(vault: &Vault, q: &str, ai: Option<&Ai>) -> Result<Vec<String>> {
     if !tagged.is_empty() {
         lists.insert(0, (tagged, 2.0));
     }
-    if let Some(ai) = ai {
+    // A stopped Ollama answers "no" at once (cached): search then uses keywords only.
+    if let Some(ai) = ai.filter(|a| a.reachable()) {
         let has_vectors: i64 = vault.conn()?.query_row("SELECT count(*) FROM documents WHERE embedding IS NOT NULL", [], |r| r.get(0))?;
         if has_vectors > 0
             && let Ok(qv) = ai.embed(q, true)
@@ -163,6 +164,21 @@ mod tests {
         assert_eq!(keyword(&v, "elec", 10).unwrap(), vec![old.clone()]);
         apply(&v, &Actor::User, Change::SetTags { id: old.clone(), tags: vec!["japan-trip".into()] }).unwrap();
         assert_eq!(search(&v, "#japan-trip", None).unwrap()[0], old);
+    }
+
+    #[test]
+    fn a_stopped_ollama_does_not_slow_search() {
+        let (_d, v) = crate::vault::test_vault();
+        let pass = crate::docs::insert_for_test(&v, "Passport of Jane", "passport");
+        crate::docs::set_embedding(&v, &pass, &[0.1, 0.2]).unwrap();
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let ai = Ai::new(crate::ai::AiConfig { url: format!("http://127.0.0.1:{port}"), ..Default::default() }).unwrap();
+        assert_eq!(search(&v, "passport", Some(&ai)).unwrap(), vec![pass.clone()]);
+        let t = std::time::Instant::now();
+        for _ in 0..5 {
+            assert_eq!(search(&v, "passport", Some(&ai)).unwrap(), vec![pass.clone()]);
+        }
+        assert!(t.elapsed() < std::time::Duration::from_millis(500), "5 searches took {:?}", t.elapsed());
     }
 
     #[test]
