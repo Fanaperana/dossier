@@ -4,7 +4,7 @@ import { Button, Input, Select, Switch, Textarea, Tip } from '@/components/ui';
 import { versionUrl, type Version } from '@/lib/api';
 import { bytes, cn, relative } from '@/lib/utils';
 import type { FieldInfo } from './build';
-import { COLORS, HIGHLIGHT, type Annotation } from './model';
+import { COLORS, FONTS, HIGHLIGHT, fontCss, type Annotation, type FontFamily } from './model';
 
 export type PanelTab = 'form' | 'item' | 'versions';
 
@@ -15,6 +15,9 @@ export interface SidePanelProps {
   fields: FieldInfo[];
   values: Record<string, string>;
   onValue(name: string, value: string): void;
+  /** Font of filled-in form values. */
+  formFont: FontFamily;
+  onFormFont(f: FontFamily): void;
   suggestions: Record<string, string> | null;
   /** Counts for the last AI fill: fixed when it ran, plus how many values were applied since. */
   ai: { suggested: number; accepted: number } | null;
@@ -82,6 +85,10 @@ function FormTab(p: SidePanelProps) {
       <Button variant="primary" className="w-full" disabled={p.filling} onClick={p.onFill}>
         {p.filling ? <LoaderCircle className="animate-spin" /> : <Sparkles />} Fill from my vault
       </Button>
+      <div className="flex items-center gap-2">
+        <span className="w-20 text-muted-foreground">Field font</span>
+        <FontSelect value={p.formFont} onChange={p.onFormFont} label="Font of filled-in values" />
+      </div>
       {p.ai && (
         <div className="rounded-md border border-purple/40 bg-purple-soft p-2 text-[12px]">
           <div className="flex items-center gap-1.5 font-medium text-purple">
@@ -164,6 +171,10 @@ function ItemTab(p: SidePanelProps) {
         <>
           <Textarea value={a.text ?? ''} onChange={(e) => p.onChange({ ...a, text: e.target.value, h: e.target.value.split('\n').length * (a.fontSize ?? 12) * 1.25 + 8 })} rows={3} />
           <div className="flex items-center gap-2">
+            <span className="w-20 text-muted-foreground">Font</span>
+            <FontSelect value={a.font ?? 'sans'} onChange={(font) => p.onChange({ ...a, font })} label="Font" />
+          </div>
+          <div className="flex items-center gap-2">
             <span className="w-20 text-muted-foreground">Size</span>
             <Select value={a.fontSize ?? 12} onChange={(e) => p.onChange({ ...a, fontSize: Number(e.target.value), h: (a.text ?? '').split('\n').length * Number(e.target.value) * 1.25 + 8 })} className="h-7 w-24">
               {[8, 9, 10, 11, 12, 14, 16, 18, 24, 32].map((s) => (
@@ -238,5 +249,18 @@ function VersionsTab(p: SidePanelProps) {
         </div>
       ))}
     </div>
+  );
+}
+
+/** Sans, Serif or Mono, each option shown in its own font. Mono looks like a typed paper form. */
+export function FontSelect({ value, onChange, label, className }: { value: FontFamily; onChange(f: FontFamily): void; label: string; className?: string }) {
+  return (
+    <Select value={value} onChange={(e) => onChange(e.target.value as FontFamily)} className={cn('h-7 w-24', className)} aria-label={label} style={{ fontFamily: fontCss(value) }}>
+      {FONTS.map((f) => (
+        <option key={f.id} value={f.id} style={{ fontFamily: f.css }}>
+          {f.label}
+        </option>
+      ))}
+    </Select>
   );
 }

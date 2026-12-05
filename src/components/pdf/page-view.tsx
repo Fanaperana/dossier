@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type PointerEvent as RPointerEvent } from 'react';
 import { cn } from '@/lib/utils';
 import type { FieldMark } from './fields';
-import { HIGHLIGHT, annotBounds, displaySize, rotVec, scaleInk, toPage, todayText, uid, uprightFor, type Annotation, type Asset, type PageItem, type Tool } from './model';
+import { HIGHLIGHT, annotBounds, displaySize, fontCss, rotVec, scaleInk, toPage, todayText, uid, uprightFor, type Annotation, type Asset, type FontFamily, type PageItem, type Tool } from './model';
 
 export interface PageViewProps {
   item: PageItem;
@@ -13,6 +13,10 @@ export interface PageViewProps {
   tool: Tool;
   color: string;
   fontSize: number;
+  /** Font for new text boxes. */
+  font: FontFamily;
+  /** Font of filled-in form values. */
+  formFont: FontFamily;
   selected: string | null;
   editing: string | null;
   assets: Map<string, Asset>;
@@ -96,7 +100,7 @@ export function PageView(p: PageViewProps) {
     } else if (t === 'text' || t === 'date') {
       const size = p.fontSize;
       const text = t === 'date' ? todayText() : '';
-      const a: Annotation = { ...base('text', pt[0], pt[1]), rot: uprightFor(item), text, fontSize: size, w: t === 'date' ? text.length * size * 0.6 + 10 : 180, h: size * 1.25 + 8, border: t === 'date', color: t === 'date' ? '#b91c1c' : p.color };
+      const a: Annotation = { ...base('text', pt[0], pt[1]), rot: uprightFor(item), text, fontSize: size, font: p.font, w: t === 'date' ? text.length * size * 0.6 + 10 : 180, h: size * 1.25 + 8, border: t === 'date', color: t === 'date' ? '#b91c1c' : p.color };
       p.onAdd(a);
       p.onSelect(a.id);
       if (t === 'text') p.onEdit(a.id);
@@ -184,7 +188,7 @@ export function PageView(p: PageViewProps) {
           <canvas ref={canvas} style={{ width: item.width * z, height: item.height * z }} className="block select-none" />
           {rendering && visible && <div className="absolute inset-0 animate-pulse bg-muted/40" />}
           {p.marks.map((m) => (
-            <FieldValue key={m.key} m={m} z={z} />
+            <FieldValue key={m.key} m={m} z={z} font={p.formFont} />
           ))}
           <svg className="pointer-events-none absolute inset-0" width={item.width * z} height={item.height * z} viewBox={`0 0 ${item.width} ${item.height}`}>
             {p.annots
@@ -238,7 +242,7 @@ function AnnotView({ a, z, p, startOn }: { a: Annotation; z: number; p: PageView
     inner = <img src={p.assetUrls.get(a.assetId)} alt="" draggable={false} className="h-full w-full select-none" />;
   } else if (a.kind === 'text') {
     const fs = (a.fontSize ?? 12) * z;
-    Object.assign(style, { color: a.color, fontSize: fs, lineHeight: 1.25, padding: 3 * z, fontFamily: '"Leelawadee UI", Tahoma, sans-serif', whiteSpace: 'pre', border: a.border ? `${1.5 * z}px solid ${a.color}` : undefined });
+    Object.assign(style, { color: a.color, fontSize: fs, lineHeight: 1.25, padding: 3 * z, fontFamily: fontCss(a.font), whiteSpace: 'pre', border: a.border ? `${1.5 * z}px solid ${a.color}` : undefined });
     inner = editing ? (
       <textarea
         autoFocus
@@ -283,8 +287,8 @@ function AnnotView({ a, z, p, startOn }: { a: Annotation; z: number; p: PageView
   );
 }
 
-/** A form value as the saved file shows it: Helvetica, the field's size, pdf-lib's placement. */
-function FieldValue({ m, z }: { m: FieldMark; z: number }) {
+/** A form value as the saved file shows it: the chosen base font, the field's size, pdf-lib's placement. */
+function FieldValue({ m, z, font }: { m: FieldMark; z: number; font: FontFamily }) {
   const inner = m.pad - 1;
   return (
     <div className="pointer-events-none absolute overflow-hidden" style={{ left: m.x * z, top: m.y * z, width: m.w * z, height: m.h * z }}>
@@ -295,7 +299,7 @@ function FieldValue({ m, z }: { m: FieldMark; z: number }) {
           style={{
             left: m.pad * z,
             right: m.pad * z,
-            fontFamily: 'Helvetica, Arial, "Leelawadee UI", sans-serif',
+            fontFamily: fontCss(font),
             fontSize: m.size * z,
             textAlign: m.align,
             whiteSpace: m.multiline ? 'pre-wrap' : 'pre',

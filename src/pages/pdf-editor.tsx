@@ -7,10 +7,10 @@ import { PDFDocument } from 'pdf-lib';
 import { buildPdf, buildSubset, describeEdits, readFields, type BuildInput, type FieldInfo } from '@/components/pdf/build';
 import { DocPicker, SignaturePad } from '@/components/pdf/dialogs';
 import { fieldMarks, type FieldMark } from '@/components/pdf/fields';
-import { COLORS, displaySize, uid, useHistory, type Annotation, type Asset, type EditorState, type PageItem, type Rotation, type Tool } from '@/components/pdf/model';
+import { COLORS, displaySize, fontCss, uid, useHistory, type Annotation, type Asset, type EditorState, type FontFamily, type PageItem, type Rotation, type Tool } from '@/components/pdf/model';
 import { PageView } from '@/components/pdf/page-view';
 import { bitmapOf, fetchBytes, openPdf, pagesOf, renderInto, vaultImage, type Source } from '@/components/pdf/render';
-import { SidePanel, type PanelTab } from '@/components/pdf/side-panel';
+import { FontSelect, SidePanel, type PanelTab } from '@/components/pdf/side-panel';
 import { ThumbRail } from '@/components/pdf/thumb-rail';
 import { Button, Kbd, Select, Tip } from '@/components/ui';
 import { api, fileUrl, type DocDetail, type DocSummary, type Version } from '@/lib/api';
@@ -35,10 +35,12 @@ const IMAGE_EXTS = ['jpg', 'jpeg', 'png', 'heic', 'heif', 'tif', 'tiff', 'webp',
 
 /** Width in points of text in Helvetica (Arial has the same metrics), for auto-sized form values. */
 let measureCtx: CanvasRenderingContext2D | null = null;
+/** The form font the next measurements use (set before field marks are computed). */
+let measureFont: FontFamily = 'sans';
 function measure(text: string, size: number) {
   measureCtx ??= document.createElement('canvas').getContext('2d');
   if (!measureCtx) return text.length * size * 0.55;
-  measureCtx.font = '100px Helvetica, Arial, sans-serif';
+  measureCtx.font = `100px ${fontCss(measureFont)}`;
   return (measureCtx.measureText(text).width / 100) * size;
 }
 
@@ -65,6 +67,7 @@ export function PdfEditor({ id }: { id: string }) {
   const [tool, setTool] = useState<Tool>('select');
   const [color, setColor] = useState(COLORS[0]!);
   const [fontSize, setFontSize] = useState(12);
+  const [font, setFont] = useState<FontFamily>('sans');
   const [zoom, setZoom] = useState(1.25);
   const [selected, setSelected] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
@@ -201,6 +204,7 @@ export function PdfEditor({ id }: { id: string }) {
   };
 
   const formChanges = useMemo(() => Object.fromEntries(Object.entries(state.form).filter(([k, v]) => (formBase[k] ?? '') !== v)), [state.form, formBase]);
+  measureFont = state.formFont ?? 'sans';
   const marksFor = (item: PageItem): FieldMark[] =>
     item.src.kind === 'pdf' && item.src.srcId === 'main' && fields.length ? fieldMarks(fields, formChanges, item.src.index, item, measure) : [];
   const redactions = state.annots.filter((a) => a.kind === 'redact').length;
@@ -467,7 +471,8 @@ export function PdfEditor({ id }: { id: string }) {
           {COLORS.map((c) => (
             <button key={c} aria-label={`Colour ${c}`} onClick={() => setColor(c)} className={cn('size-4 rounded-full border border-border', color === c && 'ring-2 ring-signal ring-offset-1 ring-offset-background')} style={{ background: c }} />
           ))}
-          <Select value={fontSize} onChange={(e) => setFontSize(Number(e.target.value))} className="ml-1 h-7 w-[76px] text-[12px]" aria-label="Text size">
+          <FontSelect value={font} onChange={setFont} label="Text font" className="ml-1 w-[76px] text-[12px]" />
+          <Select value={fontSize} onChange={(e) => setFontSize(Number(e.target.value))} className="h-7 w-[76px] text-[12px]" aria-label="Text size">
             {[8, 10, 12, 14, 18, 24].map((s) => (
               <option key={s} value={s}>
                 {s} pt
@@ -558,6 +563,8 @@ export function PdfEditor({ id }: { id: string }) {
                   tool={tool}
                   color={color}
                   fontSize={fontSize}
+                  font={font}
+                  formFont={state.formFont ?? 'sans'}
                   selected={selected}
                   editing={editing}
                   assets={assets.current}
@@ -585,6 +592,8 @@ export function PdfEditor({ id }: { id: string }) {
           setTab={setTab}
           fields={fields}
           values={{ ...formBase, ...state.form }}
+          formFont={state.formFont ?? 'sans'}
+          onFormFont={(formFont) => hist.commit({ ...state, formFont })}
           onValue={(name, value) => {
             setField(name, value);
             // Typing over an AI value replaces it; otherwise the purple suggestion stays on top and the edit is lost.

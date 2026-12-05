@@ -6,7 +6,7 @@ import { PDFCheckBox, PDFDocument, PDFDropdown, PDFOptionList, PDFRadioGroup, PD
 import { thaiFontUrl } from '@/lib/api';
 import type { FieldInfo } from './fields';
 import { drawShapedLine } from './shape';
-import { HIGHLIGHT, hexToRgb01, rotVec, type Annotation, type Asset, type EditorState, type PageItem } from './model';
+import { HIGHLIGHT, hexToRgb01, rotVec, type Annotation, type Asset, type EditorState, type FontFamily, type PageItem } from './model';
 import { fetchBytes, openPdf, rasterize, renderInto, type Source } from './render';
 
 export { readFields, type FieldInfo } from './fields';
@@ -29,22 +29,32 @@ export interface BuildInput {
   renderPage(p: PageItem, canvas: HTMLCanvasElement, scale: number): Promise<void>;
 }
 
-/** Text that Helvetica (WinAnsi) can draw. Anything else needs the embedded Thai/Latin font. */
+/** The PDF base font for each family (WinAnsi text only). */
+const STANDARD: Record<FontFamily, StandardFonts> = { sans: StandardFonts.Helvetica, serif: StandardFonts.TimesRoman, mono: StandardFonts.Courier };
+
+/** Text that the base fonts (WinAnsi) can draw. Anything else needs the embedded Thai/Latin font. */
 const latin = (s: string) => /^[\x20-\x7e\xa0-\xff\n]*$/.test(s);
 
 class Drawer {
   private font: PDFFont | null = null;
   /** The same font file, parsed for shaping (null when it could not be embedded). */
   private shaper: ReturnType<typeof fontkit.create> | null = null;
-  private helvetica: PDFFont | null = null;
+  private base = new Map<FontFamily, PDFFont>();
   private images = new Map<string, PDFImage>();
   constructor(
     private doc: PDFDocument,
     private assets: Map<string, Asset>,
   ) {}
 
-  private async getFont(text: string) {
-    if (latin(text)) return (this.helvetica ??= await this.doc.embedFont(StandardFonts.Helvetica));
+  private async getFont(text: string, family: FontFamily = 'sans') {
+    if (latin(text)) {
+      let f = this.base.get(family);
+      if (!f) {
+        f = await this.doc.embedFont(STANDARD[family]);
+        this.base.set(family, f);
+      }
+      return f;
+    }
     if (!this.font) {
       try {
         // Not subset: pdf-lib's fontkit subsetting drops glyphs (saved text showed only some letters).
@@ -99,7 +109,7 @@ class Drawer {
           break;
         }
         case 'text': {
-          const font = await this.getFont(a.text ?? '');
+          const font = await this.getFont(a.text ?? '', a.font);
           const size = a.fontSize ?? 12;
           const lines = (a.text ?? '').split('\n');
           const shaper = font === this.font ? this.shaper : null;
@@ -162,9 +172,11 @@ export async function buildPdf(input: BuildInput): Promise<Uint8Array> {
 
   if (Object.keys(input.formChanges).length) {
     applyForm(mainLib, input.formChanges);
-    // Thai and other scripts in field values need a font that has them.
+    // Thai and other scripts in field values need a font that has them; Latin values use the chosen base font.
     try {
+      const family = input.state.formFont ?? 'sans';
       if (!Object.values(input.formChanges).every(latin)) mainLib.getForm().updateFieldAppearances(await mainLib.embedFont(await thaiFontBytes(), { subset: false }));
+      else if (family !== 'sans') mainLib.getForm().updateFieldAppearances(await mainLib.embedFont(STANDARD[family]));
     } catch {
       /* keep the default appearances */
     }

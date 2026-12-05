@@ -44,6 +44,8 @@ export interface Annotation {
   /** text */
   text?: string;
   fontSize?: number;
+  /** Text font; Thai and other non-Latin text always uses the embedded Thai/Latin font. */
+  font?: FontFamily;
   border?: boolean;
   /** ink: points in page space */
   points?: [number, number][];
@@ -64,7 +66,21 @@ export interface EditorState {
   pages: PageItem[];
   annots: Annotation[];
   form: Record<string, string>;
+  /** Font for filled-in form values (default sans). */
+  formFont?: FontFamily;
 }
+
+/** The three PDF base fonts. Mono (Courier) gives the typed look of a paper government form. */
+export type FontFamily = 'sans' | 'serif' | 'mono';
+
+export const FONTS: { id: FontFamily; label: string; css: string }[] = [
+  { id: 'sans', label: 'Sans', css: 'Helvetica, Arial, "Leelawadee UI", sans-serif' },
+  { id: 'serif', label: 'Serif', css: '"Times New Roman", Times, "Leelawadee UI", serif' },
+  { id: 'mono', label: 'Mono', css: '"Courier New", Courier, "Leelawadee UI", monospace' },
+];
+
+/** The on-screen CSS font that matches what the saved PDF uses. */
+export const fontCss = (f: FontFamily | undefined) => (FONTS.find((x) => x.id === f) ?? FONTS[0]!).css;
 
 export type Tool = 'select' | 'text' | 'date' | 'highlight' | 'rect' | 'ink' | 'redact' | 'signature' | 'image';
 
