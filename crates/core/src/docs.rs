@@ -436,8 +436,10 @@ pub fn stem(file_name: &str) -> String {
     std::path::Path::new(file_name).file_stem().map(|s| s.to_string_lossy().replace(['_', '-'], " ")).unwrap_or_else(|| file_name.to_string()).trim().to_string()
 }
 
-fn nonempty(v: Option<&str>) -> Option<String> {
-    v.map(str::trim).filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("null") && !s.eq_ignore_ascii_case("unknown")).map(String::from)
+/// A value, or None for blanks and fillers like "N/A" that models write for missing facts.
+pub fn nonempty(v: Option<&str>) -> Option<String> {
+    const EMPTY: &[&str] = &["null", "unknown", "n/a", "na", "none", "-", "--", "not applicable", "not available"];
+    v.map(str::trim).filter(|s| !s.is_empty() && !EMPTY.iter().any(|e| s.eq_ignore_ascii_case(e))).map(String::from)
 }
 
 /// Keep only a valid ISO 3166 alpha-2 shape (two letters), upper-case.

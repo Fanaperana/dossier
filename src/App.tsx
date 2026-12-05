@@ -3,6 +3,8 @@ import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { FileUp, LoaderCircle } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { CommandPalette } from './components/command-palette';
+import { ErrorBoundary } from './components/error-boundary';
+import { PasteCatcher } from './components/paste-catcher';
 import { Sidebar } from './components/sidebar';
 import { api, type Meta, type VaultInfo } from './lib/api';
 import { AppProvider, useApp } from './lib/store';
@@ -84,14 +86,19 @@ function DropZone() {
 
 function Unlocked() {
   const [palette, setPalette] = useState(false);
+  const { route, go } = useApp();
   return (
     <div className="flex h-full">
-      <Sidebar onSearch={() => setPalette(true)} />
+      {/* The PDF editor needs the width: it has its own back button. */}
+      {route.name !== 'pdf' && <Sidebar onSearch={() => setPalette(true)} />}
       <main className="min-w-0 flex-1">
-        <Main />
+        <ErrorBoundary resetKey={JSON.stringify(route)} onHome={() => go({ name: 'home' })}>
+          <Main />
+        </ErrorBoundary>
       </main>
       <CommandPalette open={palette} setOpen={setPalette} />
       <DropZone />
+      <PasteCatcher />
     </div>
   );
 }

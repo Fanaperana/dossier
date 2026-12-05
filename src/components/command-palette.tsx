@@ -1,12 +1,13 @@
 import { Command } from 'cmdk';
-import { Activity, FolderSearch, Home, Inbox, KeyRound, Layers, Lock, Moon, Package, Plus, RefreshCw, Settings, Sun } from 'lucide-react';
+import { Activity, ClipboardPaste, FilePlus2, FolderSearch, Home, Inbox, KeyRound, Layers, Lock, Moon, NotebookText, Package, Plus, RefreshCw, Settings, Sparkles, Sun } from 'lucide-react';
 import { Dialog } from 'radix-ui';
 import { useEffect, useState, type ReactNode } from 'react';
-import { api, type DocSummary } from '@/lib/api';
+import { api, type DocSummary, type PageSummary } from '@/lib/api';
 import { GROUP_TONE, iconByName } from '@/lib/meta';
 import { allDocs, useApp } from '@/lib/store';
 import { setTheme } from '@/lib/theme';
 import { cn } from '@/lib/utils';
+import { PASTE_EVENT, readClipboard } from './paste-catcher';
 import { pickFiles } from './sidebar';
 import { toneText } from './ui';
 
@@ -17,6 +18,7 @@ export function CommandPalette({ open, setOpen }: { open: boolean; setOpen(v: bo
   const { go, type, lock } = useApp();
   const [q, setQ] = useState('');
   const [hits, setHits] = useState<DocSummary[]>([]);
+  const [pageHits, setPageHits] = useState<PageSummary[]>([]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -32,7 +34,15 @@ export function CommandPalette({ open, setOpen }: { open: boolean; setOpen(v: bo
   useEffect(() => {
     if (!open) return setQ('');
     let live = true;
-    const t = setTimeout(() => void api.docs(q.trim() ? { query: q } : {}).then((r) => live && setHits(r.slice(0, 12))), q ? 150 : 0);
+    const t = setTimeout(
+      () =>
+        void api.searchAll(q, 10).then((r) => {
+          if (!live) return;
+          setHits(r.docs);
+          setPageHits(r.pages.slice(0, 6));
+        }),
+      q ? 150 : 0,
+    );
     return () => {
       live = false;
       clearTimeout(t);
@@ -60,6 +70,11 @@ export function CommandPalette({ open, setOpen }: { open: boolean; setOpen(v: bo
             <Command.Input value={q} onValueChange={setQ} autoFocus placeholder="Find a document, or type a command…" className="h-11 w-full border-b border-border bg-transparent px-3 text-[14px] outline-none placeholder:text-faint" />
             <Command.List className="max-h-[420px] overflow-auto p-1">
               <Command.Empty className="py-6 text-center text-[13px] text-muted-foreground">No results.</Command.Empty>
+              {q.trim().length > 2 && (
+                <Command.Group heading="Ask" className={groupClass}>
+                  {item('ask-ai', <Sparkles className="text-purple" />, <span>Ask Dossier: <span className="text-muted-foreground">{q}</span></span>, () => go({ name: 'ask', question: q }))}
+                </Command.Group>
+              )}
               {hits.length > 0 && (
                 <Command.Group heading={q ? 'Documents' : 'Recent documents'} className={groupClass}>
                   {hits.map((d) => {
@@ -79,9 +94,24 @@ export function CommandPalette({ open, setOpen }: { open: boolean; setOpen(v: bo
                   {q.trim() && item('all-results', <Layers />, <span className="text-muted-foreground">See all results for “{q}”</span>, () => go({ name: 'docs', filter: { query: q }, title: 'Search' }))}
                 </Command.Group>
               )}
+              {pageHits.length > 0 && (
+                <Command.Group heading="Pages" className={groupClass}>
+                  {pageHits.map((p) =>
+                    item(`page-${p.id}`, p.icon ? <span className="w-4 text-center">{p.icon}</span> : <NotebookText className="text-faint" />, <span className="min-w-0 flex-1 truncate">{p.title}</span>, () => go({ name: 'page', id: p.id })),
+                  )}
+                </Command.Group>
+              )}
               {(
                 [
                   ['go home', <Home />, 'Home', () => go({ name: 'home' })],
+                  ['ask dossier ai question', <Sparkles />, 'Ask Dossier', () => go({ name: 'ask' })],
+                  ['go pages notes', <NotebookText />, 'Pages', () => go({ name: 'pages' })],
+                  [
+                    'new page note write',
+                    <FilePlus2 />,
+                    'New page',
+                    () => void api.apply({ op: 'save_page', page: { id: '', title: 'Untitled', icon: '', body: '', tags: [], starred: false } }).then((o) => go({ name: 'page', id: String(o.id) })),
+                  ],
                   ['go all documents', <Layers />, 'All documents', () => go(allDocs)],
                   ['go inbox review', <Inbox />, 'Inbox', () => go({ name: 'inbox' })],
                   ['go packs checklist visa', <Package />, 'Packs', () => go({ name: 'packs' })],
@@ -90,6 +120,12 @@ export function CommandPalette({ open, setOpen }: { open: boolean; setOpen(v: bo
                   ['go activity audit', <Activity />, 'Activity', () => go({ name: 'activity' })],
                   ['go settings', <Settings />, 'Settings', () => go({ name: 'settings' })],
                   ['add files upload', <Plus />, 'Add files…', () => void pickFiles()],
+                  [
+                    'paste from clipboard',
+                    <ClipboardPaste />,
+                    'Paste from clipboard…',
+                    () => void readClipboard().then((clip) => clip && window.dispatchEvent(new CustomEvent(PASTE_EVENT, { detail: clip }))),
+                  ],
                   ['sweep now scan', <RefreshCw />, 'Sweep sources now', () => void api.sweep()],
                   ['light theme', <Sun />, 'Light theme', () => setTheme('light')],
                   ['dark theme', <Moon />, 'Dark theme', () => setTheme('dark')],

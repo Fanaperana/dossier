@@ -1,11 +1,13 @@
 import { save } from '@tauri-apps/plugin-dialog';
-import { CalendarClock, Clock, FileArchive, FileStack, FileText, Globe, Hash, LayoutGrid, Plus, Rows3, Search, Tag, UserRound, X } from 'lucide-react';
+import { NotebookText, CalendarClock, Clock, FileArchive, FileStack, FileText, Globe, Hash, LayoutGrid, Plus, Rows3, Search, Tag, UserRound, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { DataTable, PeekPanel, type Column, type Group } from '@/components/data-table';
 import { DocPanel } from '@/components/doc-panel';
+import { DocHover, PageHover } from '@/components/hover-preview';
+import { copyLink } from '@/lib/clipboard';
 import { pickFiles } from '@/components/sidebar';
 import { Button, Empty, Highlight, Pill, Select, TagPill, Tip, toneText } from '@/components/ui';
-import { api, fileUrl, type DocFilter, type DocSummary } from '@/lib/api';
+import { api, fileUrl, type DocFilter, type DocSummary, type PageSummary } from '@/lib/api';
 import { GROUP_TONE, STATUS, iconByName } from '@/lib/meta';
 import { useApp } from '@/lib/store';
 import { useToast } from '@/lib/toast';
@@ -71,6 +73,27 @@ export function DocumentsPage({ filter, title, initialPeek }: { filter: DocFilte
     setQuery(filter.query ?? '');
   }, [JSON.stringify(filter), initialPeek]);
   useEffect(() => localStorage.setItem('dossier-view', view), [view]);
+
+  // Ctrl+C on the previewed document copies a link to it (paste it into a page).
+  useEffect(() => {
+    const onCopy = (e: ClipboardEvent) => {
+      const t = e.target as HTMLElement;
+      if (!peek || t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable || window.getSelection()?.toString()) return;
+      const d = rows?.find((r) => r.id === peek);
+      if (!d) return;
+      e.preventDefault();
+      void copyLink('file', d).then(() => toast(`Copied a link to "${d.title}".`));
+    };
+    document.addEventListener('copy', onCopy);
+    return () => document.removeEventListener('copy', onCopy);
+  }, [peek, rows, toast]);
+
+  // With a tag filter, pages with the same tag are shown above the table.
+  const [tagPages, setTagPages] = useState<PageSummary[]>([]);
+  useEffect(() => {
+    if (filter.tag) void api.pages(filter.tag).then(setTagPages);
+    else setTagPages([]);
+  }, [filter.tag]);
 
   const effectiveSort: SortKey = query.trim() && sort === 'added' ? 'relevance' : sort;
   const sorted = useMemo(() => {
@@ -143,7 +166,11 @@ export function DocumentsPage({ filter, title, initialPeek }: { filter: DocFilte
         return (
           <>
             <Icon className={cn('size-4 shrink-0', toneText[GROUP_TONE[t?.group ?? 'Other'] ?? 'gray'])} />
-            <Highlight text={d.title} terms={terms} className="truncate font-medium" />
+            <DocHover id={d.id} doc={d}>
+              <span className="min-w-0 truncate">
+                <Highlight text={d.title} terms={terms} className="font-medium" />
+              </span>
+            </DocHover>
             {d.ai_state === 'pending' && <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-purple" title="The AI has not read it yet" />}
           </>
         );
@@ -253,6 +280,19 @@ export function DocumentsPage({ filter, title, initialPeek }: { filter: DocFilte
             </button>
           </div>
         )}
+        {tagPages.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 px-6 pt-2 text-[12px] text-muted-foreground">
+            Pages:
+            {tagPages.map((p) => (
+              <PageHover key={p.id} id={p.id} side="bottom">
+                <button onClick={() => go({ name: 'page', id: p.id })} className="flex h-6 items-center gap-1 rounded-md border border-border bg-card px-2 text-[12px] text-foreground hover:bg-hover">
+                  {p.icon ? <span>{p.icon}</span> : <NotebookText className="size-3.5 text-faint" />}
+                  {p.title}
+                </button>
+              </PageHover>
+            ))}
+          </div>
+        )}
         {error && <div className="px-6 py-3 text-[13px] text-red">{error}</div>}
         {view === 'table' || !rows ? (
           <DataTable
@@ -295,8 +335,8 @@ function CardGrid({ rows, peek, onPeek }: { rows: DocSummary[]; peek?: string; o
         const Icon = iconByName(t?.icon);
         const s = STATUS[d.status];
         return (
+          <DocHover key={d.id} id={d.id} doc={d}>
           <button
-            key={d.id}
             onClick={() => onPeek(d.id)}
             className={cn('group flex flex-col overflow-hidden rounded-lg border border-border bg-card text-left hover:border-input hover:shadow-sm', peek === d.id && 'ring-2 ring-signal/60')}
           >
@@ -312,6 +352,7 @@ function CardGrid({ rows, peek, onPeek }: { rows: DocSummary[]; peek?: string; o
               </div>
             </div>
           </button>
+          </DocHover>
         );
       })}
     </div>

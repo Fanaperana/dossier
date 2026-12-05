@@ -1,6 +1,6 @@
 import { save } from '@tauri-apps/plugin-dialog';
 import {
-  Building2, CalendarCheck, CalendarClock, Download, FileText, FolderOpen, Globe, Hash, LoaderCircle, Plus, ScanText, Sparkles, Star, Tag, Trash2, UserRound, X,
+  Building2, CalendarCheck, CalendarClock, Download, FilePen, FileText, NotebookPen, FolderOpen, History, Link2, Network, Globe, Hash, LoaderCircle, Plus, ScanText, Sparkles, Star, Tag, Trash2, UserRound, X,
 } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { api, fileUrl, type DocDetail, type DocPatch } from '@/lib/api';
@@ -9,7 +9,11 @@ import { useApp } from '@/lib/store';
 import { useToast } from '@/lib/toast';
 import { bytes, cn, daysUntil, message, relative, untilText } from '@/lib/utils';
 import { DocPreview } from './doc-preview';
+import { RelatedList, VersionList } from './related-list';
 import { TagInput } from './tag-input';
+import { copyLink } from '@/lib/clipboard';
+import { canEditAsPdf } from '@/pages/pdf-editor';
+import { openDocxAsPage } from './docx-preview';
 import { Button, Pill, Prop, Textarea, Tip, toneText } from './ui';
 
 /** A value that edits in place, like a Notion property. Commits on Enter or blur. */
@@ -72,7 +76,9 @@ export function DocPanel({ id, onDeleted }: { id: string; onDeleted?(): void }) 
   const { meta, type, refresh, go } = useApp();
   const toast = useToast();
   const { doc, error, setDoc } = useDoc(id);
-  const [tab, setTab] = useState<'preview' | 'text'>('preview');
+  const [tab, setTab] = useState<'preview' | 'text' | 'related' | 'versions'>('preview');
+  const [relatedCount, setRelatedCount] = useState(0);
+  const [versionCount, setVersionCount] = useState(0);
   const [newField, setNewField] = useState<{ k: string; v: string } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
@@ -114,7 +120,7 @@ export function DocPanel({ id, onDeleted }: { id: string; onDeleted?(): void }) 
   return (
     <div className="pb-10">
       <div className="px-6 pt-5">
-        <div className="flex items-start gap-3">
+        <div className="flex flex-wrap items-start gap-x-3">
           <div className={cn('mt-1 flex size-9 shrink-0 items-center justify-center rounded-lg bg-gray-soft', toneText[tone])}>
             <Icon className="size-5" />
           </div>
@@ -138,10 +144,51 @@ export function DocPanel({ id, onDeleted }: { id: string; onDeleted?(): void }) 
               )}
             </div>
           </div>
-          <div className="flex shrink-0 items-center gap-0.5">
+          {/* Actions sit on their own row above the title, so a long title keeps the full width. */}
+          <div className="order-first -mt-2 mb-1 flex w-full items-center justify-end gap-0.5">
             <Tip label={doc.starred ? 'Unstar' : 'Star'}>
               <Button variant="ghost" size="icon" aria-label="Star" onClick={() => void patch({ starred: !doc.starred })}>
                 <Star className={cn(doc.starred && 'fill-amber text-amber')} />
+              </Button>
+            </Tip>
+            {doc.ext === 'docx' && (
+              <Tip label="Open as page: edit the text, then export to Word again">
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label="Open as page"
+                  onClick={async () => {
+                    try {
+                      const pageId = await openDocxAsPage(doc.id, doc.title, doc.tags);
+                      refresh();
+                      go({ name: 'page', id: pageId });
+                    } catch (e) {
+                      toast(message(e), 'error');
+                    }
+                  }}
+                >
+                  <NotebookPen />
+                </Button>
+              </Tip>
+            )}
+            {canEditAsPdf(doc.ext) && (
+              <Tip label={doc.ext === 'pdf' ? 'Edit PDF: pages, notes, signature, redaction, forms' : 'Edit as PDF: notes, signature, redaction'}>
+                <Button variant="ghost" size="icon" aria-label="Edit PDF" onClick={() => go({ name: 'pdf', id: doc.id })}>
+                  <FilePen />
+                </Button>
+              </Tip>
+            )}
+            <Tip label="Copy link (paste it into a page)">
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label="Copy link"
+                onClick={async () => {
+                  await copyLink('file', doc);
+                  toast('Link copied. Paste it into a page.');
+                }}
+              >
+                <Link2 />
               </Button>
             </Tip>
             <Tip label="Read it again with the local AI">
@@ -293,6 +340,15 @@ export function DocPanel({ id, onDeleted }: { id: string; onDeleted?(): void }) 
         <TabButton active={tab === 'text'} onClick={() => setTab('text')}>
           <FileText className="size-3.5" /> Text
         </TabButton>
+        <TabButton active={tab === 'related'} onClick={() => setTab('related')}>
+          <Network className="size-3.5" /> Related
+          {relatedCount > 0 && <span className="text-[11.5px] tabular-nums text-faint">{relatedCount}</span>}
+        </TabButton>
+        {versionCount > 0 && (
+          <TabButton active={tab === 'versions'} onClick={() => setTab('versions')}>
+            <History className="size-3.5" /> Versions <span className="text-[11.5px] tabular-nums text-faint">{versionCount}</span>
+          </TabButton>
+        )}
         <div className="ml-auto">
           {confirmDelete ? (
             <span className="flex items-center gap-1 text-[12px]">
@@ -320,7 +376,14 @@ export function DocPanel({ id, onDeleted }: { id: string; onDeleted?(): void }) 
           )}
         </div>
       </div>
-      {tab === 'preview' ? (
+      {/* Kept mounted (hidden) so the tab counts load without opening the tabs. */}
+      <div className={cn(tab !== 'related' && 'hidden')}>
+        <RelatedList kind="file" id={doc.id} onCount={setRelatedCount} />
+      </div>
+      <div className={cn(tab !== 'versions' && 'hidden')}>
+        <VersionList id={doc.id} onCount={setVersionCount} />
+      </div>
+      {tab === 'related' || tab === 'versions' ? null : tab === 'preview' ? (
         <DocPreview id={doc.id} ext={doc.ext} text={doc.text} src={fileUrl(doc.id, 'file')} viewSrc={fileUrl(doc.id, 'view')} />
       ) : (
         <pre className="whitespace-pre-wrap px-6 py-4 font-sans text-[12.5px] leading-relaxed text-muted-foreground">{doc.text.trim() || 'No text was read from this file.'}</pre>

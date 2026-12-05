@@ -198,7 +198,7 @@ Rules:\n\
 - Dates as YYYY-MM-DD in the Gregorian calendar. Thai Buddhist-era years: subtract 543 (2567 -> 2024). Use null when a date is not on the document.\n\
 - expiry_date only for a printed expiry / valid-until / due date of a licence or ID. Not for bill due dates.\n\
 - country: ISO 3166-1 alpha-2 code of the issuing country (US, TH, GB...), or null.\n\
-- holder: the person or business the document is about, in Latin letters when printed, else as written.\n\
+- holder: the person or business the document is about: the FULL name, given names then surname (on passports combine \"Given names\" and \"Surname\"; the machine-readable line P<USASURNAME<<GIVEN<NAMES also shows both), in Latin letters when printed, else as written. Also add fields \"surname\" and \"given_names\" when the document shows them separately.\n\
 - doc_number: the main ID, passport, licence, policy or account number as printed. For bank accounts give only the last 4 digits.\n\
 - title: short and specific, e.g. \"US Passport - John Doe\", \"PG&E bill March 2024\", \"W-2 2023 Acme Inc\", \"Thai ID card - Somchai\".\n\
 - tags: 2 to 5 short lowercase tags that help search later, e.g. country names, year, \"proof-of-address\", \"identity\", \"income\", \"tax-2023\", the employer or bank name.\n\
@@ -280,9 +280,9 @@ pub fn parse_guess(content: &str) -> Result<Guess> {
         doc_type: crate::doctypes::normalize(&raw.doc_type).to_string(),
         title: raw.title.trim().chars().take(120).collect(),
         country: crate::docs::clean_country(raw.country.as_deref()),
-        holder: raw.holder.filter(|s| !s.trim().is_empty()),
-        doc_number: raw.doc_number.filter(|s| !s.trim().is_empty()),
-        issuer: raw.issuer.filter(|s| !s.trim().is_empty()),
+        holder: crate::docs::nonempty(raw.holder.as_deref()),
+        doc_number: crate::docs::nonempty(raw.doc_number.as_deref()),
+        issuer: crate::docs::nonempty(raw.issuer.as_deref()),
         issue_date: date(raw.issue_date),
         expiry_date: date(raw.expiry_date),
         tags,

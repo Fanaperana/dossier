@@ -47,3 +47,18 @@ Rust core (`crates/core`), MCP server (`crates/mcp`), Tauri v2 shell, and React 
 ## One metric
 
 Time from "I need my proof of address" to the file in your hand: below 10 s.
+
+## Wave 2 (2026-12-05)
+
+Asked: dark mode everywhere, preview in a side panel, grid and hover card, tags that bring up related items, AI that organizes and finds, a PDF editor (and Word documents), Notion-like pages with `[[file:..]]` / `[[page:..]]` links and AI writing, and a smart clipboard.
+
+Done when (measured in README "Tests and measurements"):
+
+- Every screen works in dark mode; a one-click toggle in the sidebar.
+- Hover a document name in a table, card, pack, page or answer: picture and key facts show.
+- A document's Related tab lists pages that mention it and items with shared tags or holder, with the reason.
+- A page can link documents and pages with `[[`, shows them as chips, and lists backlinks.
+- Ask Dossier answers 5 test questions right.
+- Fill from my vault fills a fake visa form for one person, in the form's date format.
+- Paste of a screenshot, a file or text gives a working action (vault or page).
+- A redacted PDF page holds no text after save; every save keeps a version.

@@ -11,6 +11,10 @@ For one person (or a family) who is tired of searching for the same documents ag
 | Home | A pack for a visa application |
 | --- | --- |
 | ![Home](docs/screenshot-home.png) | ![Visa pack](docs/screenshot-packs.png) |
+| **A page with `[[` links** | **Ask Dossier** |
+| ![Page editor](docs/screenshot-page.png) | ![Ask](docs/screenshot-ask.png) |
+| **PDF form filled from the vault** | **Dark mode** |
+| ![PDF form fill](docs/screenshot-pdf-fill.png) | ![Dark mode](docs/screenshot-dark.png) |
 
 ## What it does
 
@@ -20,6 +24,14 @@ For one person (or a family) who is tired of searching for the same documents ag
 - **Inbox**: found files wait for a yes or no. Press `A` to add, `I` to ignore. Optional: add the files the AI is at least 85% sure about by themselves.
 - **Find**: keyword search (SQLite FTS5), search by meaning (local embeddings), and intent: "proof of address" lists bills, bank statements and other address proofs, newest first. Filter by type, country, tag and status (valid, expiring within 90 days, expired). `Ctrl K` searches from anywhere.
 - **Packs**: checklists for forms (visa, rental, bank KYC, US tax, Thai visa extension, licence renewal, or your own). Dossier picks the best document for each line (still valid, new enough) and exports one merged PDF or a zip with clear names.
+- **Preview everywhere**: a side panel (PDF pages, photos, Word documents), a card grid with thumbnails, and hover cards with the picture and key facts on every name in tables, cards, packs, pages and answers.
+- **Tags and related items**: one tag system for documents and pages. `#tag` in search ranks tagged items first. Each document and page has a Related tab: pages that mention it, its links, and other items with shared tags or the same holder, with the reason.
+- **Pages**: Notion-like notes in a CodeMirror editor with a Markdoc read view. Type `[[` to link a document or page from a searchable list, `/` for blocks (headings, checklists, tables, Ask AI). Links show as chips with hover cards. Autosave, tags, star, backlinks. Export as Markdown or Word, or save the page into the vault as a Word document. Word files in the vault have a formatted preview and **Open as page**.
+- **AI writing**: Ask AI in a page writes a summary, checklist or letter from the page and the facts of the linked documents.
+- **Ask Dossier**: ask in your own words ("when does my passport expire?", "am I ready for a visa application?"). The local model searches the vault with tools and answers with the documents. `Ctrl K`, type a question, then "Ask Dossier".
+- **Autopilot** (Settings): watch the source folders live and file documents the AI is sure about, without the Inbox.
+- **Clipboard**: paste anywhere in Dossier. Files copied in Explorer and screenshots go into the vault (the AI names them). Text gets a suggestion from the AI: a new page, an addition to a page, or a vault document, with title and tags. Copy a document link with `Ctrl C` (or the link button) and paste it into a page as a chip.
+- **PDF editor**: reorder, rotate, delete, duplicate and insert pages (also from other vault documents), extract or split pages into new documents; text boxes, highlights, boxes, ink, signature, image and date stamps; true redaction (redacted pages become images, so the hidden text is gone); fill PDF forms, or **Fill from my vault**: the AI reads the form and the documents of one person and proposes values for you to check. Every save keeps the old file as a version you can restore.
 - **Delegation**: an MCP server on `127.0.0.1` lets an AI agent (for example Claude) use part of the vault. Each token has a scope: some tags or types, facts only or full files, read-only or edit, and an end date. Documents outside the scope do not exist for the agent. Every call is in the audit log.
 - **Workspaces**: several vaults (Personal, Family, Business), each with its own passphrase.
 
@@ -73,18 +85,23 @@ sources ─▶ sweep (paths, sizes) ─▶ queue ─▶ read (text layer / Windo
                   └─▶ MCP server: scoped tokens, audit log
 ```
 
+- The assistant ("Ask Dossier") is a short tool loop on the local text model: search, list (with fallbacks when a small model over-filters), expiring documents, document facts, pages and packs. It sees the vault only through these tools.
 - Rust holds all the logic. Every change goes through one function, `change::apply`, which also writes the audit log. The UI and the MCP server use the same change types.
 - One background worker reads one file at a time (the GPU is the limit). The vision model gets one 1024 px page image; files with a clean Latin text layer go to the faster text model.
 
 ## Project layout
 
 ```
-crates/core/        vault, crypto, index, sweep, extraction, AI, search, packs, export, tokens
+crates/core/        vault, crypto, index, sweep, extraction, AI, search, packs, export, tokens,
+                    pages and links, file versions, assistant, live folder watcher
   src/winrt.rs      Windows OCR, image decoding, PDF rendering
-  examples/         sweep_bench (accuracy), understand_one (one file), pdf_peek (render an export)
+  examples/         sweep_bench (filing accuracy), ask_bench (assistant), understand_one (one file),
+                    pdf_peek (render an export)
 crates/mcp/         MCP server (axum) for delegated access, with tests
 src-tauri/          Tauri v2 shell: commands, dossier:// protocol, auto-lock, MCP host
 src/                React 19 + Tailwind 4 UI (SparseCore Runbook look)
+  components/editor CodeMirror + Markdoc page editor, [[ link picker, AI writing, Word export
+  components/pdf    PDF editor (pdf.js to show, pdf-lib to write)
 scripts/fixtures/   generator for FAKE test documents (truth.json)
 docs/BRIEF.md       goal, limits and "done when"
 ```
@@ -92,11 +109,14 @@ docs/BRIEF.md       goal, limits and "done when"
 ## Tests and measurements
 
 ```
-cargo test --workspace                                   # 28 core + 3 MCP tests
+cargo test --workspace                                   # 33 core + 3 MCP + 1 app tests
 cargo clippy --workspace --all-targets -- -D warnings
 pnpm typecheck
 node scripts/fixtures/make.mjs                           # 13 fake files: IDs (US, Thai), licence, W-2, bills,
 cargo run -p dossier-core --example sweep_bench -- tmp/fixtures   # scan-only PDF, DOCX, duplicate, junk
+cargo run -p dossier-core --example ask_bench -- tmp/fixtures     # 5 questions to Ask Dossier
+node scripts/fixtures/make-form.mjs                      # a fake fillable visa form for the PDF editor
+node scripts/check-redact-paste.mjs                      # (app running) redaction removes text; screenshot paste
 ```
 
 Results on 2026-12-04 (RTX 3060 12 GB, `qwen3-vl:8b-instruct` + `qwen3:8b`):
@@ -110,6 +130,10 @@ Results on 2026-12-04 (RTX 3060 12 GB, `qwen3-vl:8b-instruct` + `qwen3:8b`):
 | Visa pack to one PDF (4 documents, 5 pages) | 37 ms |
 | Unlock | about 0.1 s |
 | MCP token limited to tax forms | sees 1 of 10 documents; the passport id answers "no document" |
+| Ask Dossier, 5 test questions (passport expiry, newest proof of address, visa readiness, Thai ID number, what expires in 3 months) | 5 of 5 right, 1.3 to 4 s each (about 14 s for the first, while the model loads) |
+| PDF redaction, W-2 wages covered then saved | wage amounts gone from the saved file; old file kept as a version |
+| Paste a screenshot outside a text field | added as a new document (an identical file opens the existing one) |
+| Fill from my vault, fake 11-field visa form | 8 fields filled from one person's passport and licence, dates in the form's DD/MM/YYYY |
 
 The test documents are clean renders, so real phone photos (blur, glare, folds) will score lower. Measure on your own files before you rely on the AI facts: every value can be corrected in the app.
 
@@ -122,6 +146,11 @@ The test documents are clean renders, so real phone photos (blur, glare, folds) 
 - The AI can be wrong (for example the holder of a Thai house registration). Values you type are never overwritten by a new AI run.
 - No sync between PCs yet. Put the vault folder in a synced folder for an off-site encrypted copy, and use it on one PC at a time.
 - There is no phone app yet.
+- Ask Dossier runs on an 8B local model: it can still misread a question. Check numbers in the document itself; every answer links to its documents.
+- Fill from my vault proposes values; you apply them. It fills only what the facts cover (not, for example, your phone number).
+- The PDF editor writes Thai text without complex shaping, so combining marks can sit slightly off. Freehand ink can be moved, not resized.
+- Word documents are edited as pages and exported again; the original layout (fonts, images, page setup) is not kept.
+- The page editor's Word export has no images, and tables are plain.
 
 ## License
 

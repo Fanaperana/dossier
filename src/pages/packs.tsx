@@ -1,6 +1,7 @@
 import { save } from '@tauri-apps/plugin-dialog';
 import { CalendarClock, CircleCheck, CircleDashed, CircleX, Copy, FileArchive, FileText, Package, Pencil, Plus, Trash2, TriangleAlert, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { DocHover } from '@/components/hover-preview';
 import { Button, Dialog, Empty, Field, Input, Pill, Select, Switch, Tip, toneText } from '@/components/ui';
 import { api, type ItemCheck, type Pack, type PackCheck, type PackItem } from '@/lib/api';
 import { GROUP_TONE, iconByName, type Tone } from '@/lib/meta';
@@ -177,10 +178,12 @@ function ItemRow({ check: i, onPick, onOpen }: { check: ItemCheck; onPick(doc: s
         {d ? (
           <div className="flex items-center gap-2 rounded-md border border-border bg-card px-2 py-1.5">
             <Icon className={cn('size-4 shrink-0', toneText[GROUP_TONE[t?.group ?? 'Other'] ?? 'gray'])} />
+            <DocHover id={d.id} doc={d} side="left">
             <button onClick={() => onOpen(d.id)} className="min-w-0 flex-1 text-left">
               <div className="truncate text-[12.5px] font-medium hover:underline">{d.title}</div>
               <div className="truncate text-[11.5px] text-faint">{d.expiry_date ? `expires ${day(d.expiry_date)}` : d.issue_date ? `issued ${day(d.issue_date)}` : t?.label}</div>
             </button>
+            </DocHover>
             {i.options.length > 1 && (
               <Select value={d.id} onChange={(e) => onPick(e.target.value)} className="h-6 w-6 border-none bg-transparent p-0 text-transparent shadow-none" aria-label="Choose another document" title="Choose another document">
                 {i.options.map((o) => (

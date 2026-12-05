@@ -39,11 +39,11 @@ pub fn run(vault: Arc<Vault>, stop: Arc<AtomicBool>, wake: impl Fn() + Send + 's
                 if !want.is_empty() {
                     let tx = tx.clone();
                     let w = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
-                        if let Ok(ev) = res {
-                            if matches!(ev.kind, EventKind::Create(_) | EventKind::Modify(_)) {
-                                for p in ev.paths {
-                                    let _ = tx.send(p);
-                                }
+                        if let Ok(ev) = res
+                            && matches!(ev.kind, EventKind::Create(_) | EventKind::Modify(_))
+                        {
+                            for p in ev.paths {
+                                let _ = tx.send(p);
                             }
                         }
                     });
@@ -78,4 +78,32 @@ pub fn run(vault: Arc<Vault>, stop: Arc<AtomicBool>, wake: impl Fn() + Send + 's
         }
     }
     drop(watcher);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::change::{apply, Actor, Change};
+
+    #[test]
+    fn new_file_in_a_source_is_queued_without_a_sweep() {
+        let (_d, v) = crate::vault::test_vault();
+        let src = tempfile::tempdir().unwrap();
+        apply(&v, &Actor::User, Change::AddSource { path: src.path().display().to_string() }).unwrap();
+        apply(&v, &Actor::User, Change::SetSetting { key: "watch".into(), value: "true".into() }).unwrap();
+        // No AI in tests: the worker files by keywords only.
+        apply(&v, &Actor::User, Change::SetSetting { key: "ai".into(), value: r#"{"enabled":false,"url":"http://127.0.0.1:1","text_model":"","vision_model":"","embed_model":""}"#.into() }).unwrap();
+        let v = Arc::new(v);
+        let jobs = crate::jobs::Jobs::start(v.clone(), Arc::new(|_| {}));
+        std::thread::sleep(Duration::from_millis(800));
+        std::fs::write(src.path().join("lease.txt"), "Residential lease agreement between landlord and tenant. ".repeat(40)).unwrap();
+        let start = Instant::now();
+        let mut seen = false;
+        while start.elapsed() < Duration::from_secs(15) && !seen {
+            std::thread::sleep(Duration::from_millis(300));
+            seen = v.conn().unwrap().query_row("SELECT count(*) FROM candidates WHERE path LIKE '%lease.txt'", [], |r| r.get::<_, i64>(0)).unwrap() > 0;
+        }
+        jobs.stop();
+        assert!(seen, "the watcher did not queue the new file");
+    }
 }

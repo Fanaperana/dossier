@@ -1,5 +1,6 @@
 import { ArrowRight, CalendarClock, CalendarX2, Check, FolderSearch, Inbox, Layers, Package, Search, Sparkles, Upload } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
+import { DocHover } from '@/components/hover-preview';
 import { pickFiles } from '@/components/sidebar';
 import { Button, Pill, SectionLabel, toneText } from '@/components/ui';
 import { api, fileUrl, type DocSummary, type PackCheck } from '@/lib/api';
@@ -160,7 +161,8 @@ export function HomePage() {
                   const t = type(d.doc_type);
                   const Icon = iconByName(t?.icon);
                   return (
-                    <button key={d.id} onClick={() => go({ name: 'docs', filter: {}, title: 'All documents', peek: d.id })} className="overflow-hidden rounded-lg border border-border bg-card text-left hover:shadow-sm">
+                    <DocHover key={d.id} id={d.id} doc={d}>
+                    <button onClick={() => go({ name: 'docs', filter: {}, title: 'All documents', peek: d.id })} className="overflow-hidden rounded-lg border border-border bg-card text-left hover:shadow-sm">
                       <div className="paper-bg flex h-28 items-center justify-center overflow-hidden">
                         {d.has_thumb ? <img src={fileUrl(d.id, 'thumb')} alt="" loading="lazy" className="h-full w-full object-cover object-top" /> : <Icon className={cn('size-7', toneText[GROUP_TONE[t?.group ?? 'Other'] ?? 'gray'])} strokeWidth={1.5} />}
                       </div>
@@ -173,6 +175,7 @@ export function HomePage() {
                         </div>
                       </div>
                     </button>
+                    </DocHover>
                   );
                 })}
               </div>

@@ -1,6 +1,6 @@
 import { NotebookText } from 'lucide-react';
 import { HoverCard } from 'radix-ui';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { api, fileUrl, type DocDetail, type DocSummary, type Page } from '@/lib/api';
 import { GROUP_TONE, STATUS, iconByName } from '@/lib/meta';
 import { useApp } from '@/lib/store';
@@ -12,9 +12,20 @@ const cardClass = 'z-50 w-[320px] overflow-hidden rounded-lg border border-borde
 /** Wrap anything that names a document: hovering shows its picture and key facts. */
 export function DocHover({ id, doc, children, side = 'right' }: { id: string; doc?: DocSummary; children: ReactNode; side?: 'top' | 'right' | 'bottom' | 'left' }) {
   const [open, setOpen] = useState(false);
+  const clicked = useRef(false);
   return (
-    <HoverCard.Root openDelay={450} closeDelay={80} open={open} onOpenChange={setOpen}>
-      <HoverCard.Trigger asChild>{children}</HoverCard.Trigger>
+    <HoverCard.Root openDelay={450} closeDelay={80} open={open} onOpenChange={(o) => setOpen(o && !clicked.current)}>
+      {/* A click means "open it": close the card, and keep it closed until the pointer leaves. */}
+      <HoverCard.Trigger
+        asChild
+        onPointerDown={() => {
+          clicked.current = true;
+          setOpen(false);
+        }}
+        onPointerLeave={() => (clicked.current = false)}
+      >
+        {children}
+      </HoverCard.Trigger>
       <HoverCard.Portal>
         <HoverCard.Content side={side} align="start" sideOffset={8} collisionPadding={12} className={cardClass}>
           {open && <DocCard id={id} initial={doc} />}
@@ -99,13 +110,24 @@ function DocCard({ id, initial }: { id: string; initial?: DocSummary }) {
 /** Hover card for a page: title, tags and the start of its text. */
 export function PageHover({ id, children, side = 'right' }: { id: string; children: ReactNode; side?: 'top' | 'right' | 'bottom' | 'left' }) {
   const [open, setOpen] = useState(false);
+  const clicked = useRef(false);
   const [p, setP] = useState<Page | null>(null);
   useEffect(() => {
     if (open && !p) void api.page(id).then(setP, () => {});
   }, [open, id, p]);
   return (
     <HoverCard.Root openDelay={450} closeDelay={80} open={open} onOpenChange={setOpen}>
-      <HoverCard.Trigger asChild>{children}</HoverCard.Trigger>
+      {/* A click means "open it": close the card, and keep it closed until the pointer leaves. */}
+      <HoverCard.Trigger
+        asChild
+        onPointerDown={() => {
+          clicked.current = true;
+          setOpen(false);
+        }}
+        onPointerLeave={() => (clicked.current = false)}
+      >
+        {children}
+      </HoverCard.Trigger>
       <HoverCard.Portal>
         <HoverCard.Content side={side} align="start" sideOffset={8} collisionPadding={12} className={cardClass}>
           {!p ? (

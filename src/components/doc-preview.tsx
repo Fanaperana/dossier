@@ -3,6 +3,7 @@ import * as pdfjs from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { useEffect, useRef, useState } from 'react';
 import { cn, message } from '@/lib/utils';
+import { DocxPreview } from './docx-preview';
 import { Button, Tip } from './ui';
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
@@ -19,6 +20,7 @@ export function DocPreview({ id, ext, text, className, src, viewSrc }: { id: str
     setZoom(1);
     setTurn(0);
   }, [id]);
+  if (ext === 'docx') return <DocxPreview src={src} />;
   if (!image && ext !== 'pdf') {
     return (
       <div className={cn('paper-bg p-4', className)}>

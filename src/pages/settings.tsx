@@ -49,6 +49,7 @@ export function SettingsPage() {
   const [ai, setAi] = useState<AiConfig | null>(null);
   const [app, setApp] = useState<AppSettings | null>(null);
   const [autoImport, setAutoImport] = useState(false);
+  const [watch, setWatch] = useState(false);
   const [status, setStatus] = useState<AiStatus | null>(null);
   const [checking, setChecking] = useState(false);
   const [theme, setThemeState] = useState<Theme>(storedTheme());
@@ -67,6 +68,7 @@ export function SettingsPage() {
       setAi(s.ai);
       setApp(s.app);
       setAutoImport(s.auto_import);
+      setWatch(s.watch);
     });
     void check();
   }, []);
@@ -129,18 +131,32 @@ export function SettingsPage() {
               <span className="flex-1 text-muted-foreground">{status?.reachable ? `Ollama is running with ${status.models.length} models.` : status?.error ?? 'Checking…'}</span>
               <Button onClick={() => void check()}>Check again</Button>
             </div>
-            <Row label="Add sure documents by themselves" hint="When the AI is at least 85% sure, the file goes straight into the vault instead of the Inbox.">
-              <Switch
-                checked={autoImport}
-                onChange={async (v) => {
-                  setAutoImport(v);
-                  await api.apply({ op: 'set_setting', key: 'auto_import', value: String(v) });
-                }}
-                label="Auto import"
-              />
-            </Row>
           </Card>
         )}
+
+        <Card title="Autopilot" description="Let Dossier organize by itself: new files in your sources are read as soon as they appear, and sure ones are filed without asking.">
+          <Row label="Watch sources live" hint="New or changed files in your source folders are read within seconds, without a sweep.">
+            <Switch
+              checked={watch}
+              onChange={async (v) => {
+                setWatch(v);
+                await api.apply({ op: 'set_setting', key: 'watch', value: String(v) });
+              }}
+              label="Watch sources"
+            />
+          </Row>
+          <Row label="File sure documents by themselves" hint="When the AI is at least 85% sure, the file goes into the vault with its type, facts and tags, not to the Inbox.">
+            <Switch
+              checked={autoImport}
+              onChange={async (v) => {
+                setAutoImport(v);
+                await api.apply({ op: 'set_setting', key: 'auto_import', value: String(v) });
+              }}
+              label="Auto file"
+            />
+          </Row>
+          <div className="text-[12px] text-faint">To find things for you, use Ask Dossier (sidebar, or Ctrl K and type a question).</div>
+        </Card>
 
         <Card title="Text recognition (OCR)" description="Windows reads the text in photos and scans. It uses the OCR languages installed in Windows.">
           <div className="flex flex-wrap gap-1.5">

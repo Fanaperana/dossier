@@ -24,7 +24,7 @@ pub struct Answer {
 }
 
 fn brief(d: &DocSummary, country: bool) -> Value {
-    let mut v = json!({ "id": d.id, "title": d.title, "type": d.doc_type, "holder": d.holder, "issue_date": d.issue_date, "expiry_date": d.expiry_date, "status": d.status, "tags": d.tags });
+    let mut v = json!({ "ref": d.id, "title": d.title, "type": d.doc_type, "holder": d.holder, "number": d.doc_number, "issue_date": d.issue_date, "expiry_date": d.expiry_date, "status": d.status, "tags": d.tags });
     if country {
         v["country"] = json!(d.country);
     }
@@ -35,8 +35,9 @@ fn tools() -> Value {
     let f = |name: &str, desc: &str, props: Value, req: &[&str]| json!({ "type": "function", "function": { "name": name, "description": desc, "parameters": { "type": "object", "properties": props, "required": req } } });
     json!([
         f("search_documents", "Search the user's document vault. Words, names, numbers, or needs like 'proof of address'. Returns up to 12 documents with their facts.", json!({ "query": { "type": "string" } }), &["query"]),
-        f("list_documents", "List documents filtered by type id (passport, national_id, drivers_license, tax_form, bank_statement, utility_bill, ...), country code, tag or status (valid, expiring, expired, no_expiry).", json!({ "doc_type": { "type": "string" }, "country": { "type": "string" }, "tag": { "type": "string" }, "status": { "type": "string" } }), &[]),
-        f("get_document", "All facts of one document, including summary, extra fields and the first part of its text.", json!({ "id": { "type": "string" } }), &["id"]),
+        f("list_documents", "List documents. Use only the filters the user asked for. doc_type is a type id; status is one of valid, expiring (within 90 days), expired, no_expiry. With no filter it lists everything.", json!({ "doc_type": { "type": "string" }, "status": { "type": "string" }, "tag": { "type": "string" } }), &[]),
+        f("list_expiring", "Which documents (of any type) are expired or expire within N days, soonest first. Only for questions about several documents; for one named document (my passport, my licence) use search_documents.", json!({ "days": { "type": "integer" } }), &[]),
+        f("get_document", "All facts of one document (by its ref), including summary, extra fields and the first part of its text.", json!({ "ref": { "type": "string" } }), &["ref"]),
         f("search_pages", "Search the user's notes (pages).", json!({ "query": { "type": "string" } }), &["query"]),
         f("check_pack", "Check a checklist: visa, rental, kyc, us-tax, th-visa-ext, license-renewal. Says what is ready and missing.", json!({ "pack_id": { "type": "string" } }), &["pack_id"]),
     ])
@@ -47,19 +48,29 @@ pub fn ask(vault: &Vault, ai: &Ai, question: &str) -> Result<Answer> {
     let system = format!(
         "You are Dossier, the assistant inside the user's private document vault. Today is {}. \
 Use the tools to find documents; never invent documents, numbers or dates. \
+Prefer search_documents with a few plain words (for example passport, or proof of address); use get_document for details. \
+Type ids: {}. Each result has a \"ref\" (internal, never show it) and a \"number\" (the number printed on the document). \
 When you name a document, give its title. Answer in the user's language, short and practical, as Markdown. \
 If something is missing or expired, say so and what to do.",
-        crate::today()
+        crate::today(),
+        crate::doctypes::DOC_TYPES.iter().map(|t| t.id).collect::<Vec<_>>().join(", ")
     );
     let mut messages = vec![json!({ "role": "system", "content": system }), json!({ "role": "user", "content": question })];
     let (mut seen_docs, mut seen_pages, mut steps): (Vec<String>, Vec<String>, Vec<String>) = (vec![], vec![], vec![]);
     let tools = tools();
+    let mut nudged = false;
     for _ in 0..MAX_STEPS {
         let msg = ai.chat(&messages, Some(&tools), None, 900)?;
         let calls = msg["tool_calls"].as_array().cloned().unwrap_or_default();
         messages.push(msg.clone());
         if calls.is_empty() {
             let answer = msg["content"].as_str().unwrap_or_default().trim().to_string();
+            // The small model sometimes stops with nothing: ask once more, pointing at the tools.
+            if answer.is_empty() && !nudged {
+                nudged = true;
+                messages.push(json!({ "role": "user", "content": "Use the tools (list_documents or search_documents) and then answer my question." }));
+                continue;
+            }
             return finish(vault, answer, seen_docs, seen_pages, steps);
         }
         for c in calls {
@@ -100,23 +111,48 @@ fn run_tool(vault: &Vault, name: &str, a: &Value, docs: &mut Vec<String>, pages:
         "search_documents" => {
             let q = s("query").unwrap_or_default();
             let ids = crate::search::search(vault, &q, None)?;
-            let found = crate::docs::list(vault, &DocFilter { only: Some(ids), ..Default::default() })?;
+            let mut found = crate::docs::list(vault, &DocFilter { only: Some(ids), ..Default::default() })?;
+            if found.is_empty() {
+                // Words that are on no document (for example "expire"): give everything instead.
+                found = crate::docs::list(vault, &DocFilter::default())?;
+            }
             let out: Vec<Value> = found.iter().take(12).map(|d| brief(d, true)).collect();
             found.iter().take(5).for_each(|d| remember(docs, &d.id));
             Ok(json!(out))
         }
         "list_documents" => {
             let status = s("status").and_then(|v| serde_json::from_value(json!(v)).ok());
-            let f = DocFilter { doc_type: s("doc_type").map(|t| crate::doctypes::normalize(&t).to_string()), country: s("country").and_then(|c| crate::docs::clean_country(Some(&c))), tag: s("tag"), status, ..Default::default() };
-            let found = crate::docs::list(vault, &f)?;
+            let doc_type = s("doc_type").map(|t| crate::doctypes::normalize(&t).to_string()).filter(|t| t != "other");
+            let f = DocFilter { doc_type: doc_type.clone(), tag: s("tag"), status, ..Default::default() };
+            let mut found = crate::docs::list(vault, &f)?;
+            let mut note = None;
+            // Small models over-filter. With no match, retry with the type alone, then everything.
+            if found.is_empty() && (f.status.is_some() || f.tag.is_some()) && doc_type.is_some() {
+                found = crate::docs::list(vault, &DocFilter { doc_type, ..Default::default() })?;
+                note = Some("no exact match; these are all documents of that type");
+            }
+            if found.is_empty() {
+                found = crate::docs::list(vault, &DocFilter::default())?;
+                note = Some("no match for those filters; this is every document");
+            }
             found.iter().take(5).for_each(|d| remember(docs, &d.id));
-            Ok(json!(found.iter().take(20).map(|d| brief(d, true)).collect::<Vec<_>>()))
+            Ok(json!({ "note": note, "documents": found.iter().take(25).map(|d| brief(d, true)).collect::<Vec<_>>() }))
+        }
+        "list_expiring" => {
+            let days = a.get("days").and_then(Value::as_i64).unwrap_or(90).clamp(1, 3650);
+            let today = crate::today();
+            let mut found: Vec<DocSummary> = crate::docs::list(vault, &DocFilter::default())?
+                .into_iter()
+                .filter(|d| d.expiry_date.as_deref().and_then(crate::parse_date).is_some_and(|e| (e - today).whole_days() <= days))
+                .collect();
+            found.sort_by(|a, b| a.expiry_date.cmp(&b.expiry_date));
+            found.iter().take(8).for_each(|d| remember(docs, &d.id));
+            Ok(json!({ "today": today.to_string(), "within_days": days, "documents": found.iter().map(|d| brief(d, true)).collect::<Vec<_>>() }))
         }
         "get_document" => {
-            let d = crate::docs::get(vault, &s("id").unwrap_or_default())?;
+            let d = crate::docs::get(vault, &s("ref").or_else(|| s("id")).unwrap_or_default())?;
             remember(docs, &d.doc.id);
             let mut v = brief(&d.doc, true);
-            v["number"] = json!(d.doc.doc_number);
             v["issuer"] = json!(d.doc.issuer);
             v["summary"] = json!(d.summary);
             v["fields"] = json!(d.fields);
@@ -182,12 +218,20 @@ pub struct FormField {
 }
 
 /// Map PDF form fields to values from the facts. Unknown fields are left out.
-pub fn fill_form(ai: &Ai, fields: &[FormField], facts: &str) -> Result<BTreeMap<String, String>> {
+/// `form_text` is the printed text of the form (labels, instructions such as the date format).
+pub fn fill_form(ai: &Ai, fields: &[FormField], facts: &str, form_text: &str) -> Result<BTreeMap<String, String>> {
     let list: Vec<Value> = fields.iter().take(150).map(|f| json!({ "name": f.name, "kind": f.kind, "options": f.options })).collect();
     let schema = json!({ "type": "object", "properties": { "values": { "type": "array", "items": { "type": "object", "properties": { "field": { "type": "string" }, "value": { "type": "string" } }, "required": ["field", "value"] } } }, "required": ["values"] });
+    let rules = "Rules: \
+1. The form is for ONE person: the holder of the first document in the facts. Ignore facts about anyone else. \
+2. Take each value from the right kind of document: a passport number only from a passport, an ID card number only from an ID card. \
+3. Write dates in the format the form text asks for (for example DD/MM/YYYY). If it does not say: MM/DD/YYYY for US forms, else DD/MM/YYYY. \
+4. Nationality and country as words (United States, Thailand), not codes. \
+5. Skip fields the facts do not cover; never guess. Checkboxes: \"true\" or \"false\". Dropdowns and radios: one of the options exactly.";
+    let form: String = form_text.chars().take(3000).collect();
     let messages = [
-        json!({ "role": "system", "content": format!("You fill in a PDF form for the user from facts in their document vault. Today is {}. Rules: only use the facts; skip fields you cannot fill; dates in the format the field name suggests (else MM/DD/YYYY for US forms, DD/MM/YYYY otherwise); for checkboxes answer \"true\" or \"false\"; for dropdowns and radios pick one of the options exactly.", crate::today()) }),
-        json!({ "role": "user", "content": format!("Facts:\n{facts}\n\nForm fields (JSON):\n{}", serde_json::to_string(&list)?) }),
+        json!({ "role": "system", "content": format!("You fill in a PDF form for the user from facts in their document vault. Today is {}. {rules}", crate::today()) }),
+        json!({ "role": "user", "content": format!("Form text (labels and instructions):\n{form}\n\nFacts (first document = the person this form is for):\n{facts}\n\nForm fields (JSON):\n{}", serde_json::to_string(&list)?) }),
     ];
     let msg = ai.chat(&messages, None, Some(&schema), 2000)?;
     let content = msg["content"].as_str().unwrap_or_default();

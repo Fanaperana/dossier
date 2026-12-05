@@ -169,12 +169,16 @@ pub async fn ai_write(st: State<'_, AppState>, instruction: String, page: String
 }
 
 #[tauri::command]
-pub async fn ai_fill_form(st: State<'_, AppState>, fields: Vec<FormField>, doc_ids: Vec<String>) -> Res<std::collections::BTreeMap<String, String>> {
+pub async fn ai_fill_form(st: State<'_, AppState>, fields: Vec<FormField>, doc_ids: Vec<String>, form_id: Option<String>) -> Res<std::collections::BTreeMap<String, String>> {
     let v = st.vault()?;
     let ai = need_ai(&v)?;
     blocking(move || {
         let facts = dossier_core::assistant::facts_of(&v, &doc_ids)?;
-        let out = dossier_core::assistant::fill_form(&ai, &fields, &facts)?;
+        let form_text = match form_id {
+            Some(f) => dossier_core::docs::get(&v, &f).map(|d| d.text).unwrap_or_default(),
+            None => String::new(),
+        };
+        let out = dossier_core::assistant::fill_form(&ai, &fields, &facts, &form_text)?;
         dossier_core::change::audit(&*v.conn()?, &Actor::User, "assistant.fill_form", None, Some(&format!("{} of {} fields", out.len(), fields.len())))?;
         Ok(out)
     })

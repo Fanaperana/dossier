@@ -100,7 +100,11 @@ pub fn plain_text(body: &str) -> String {
     }
     s.push_str(rest);
     s.lines()
-        .map(|l| l.trim_start_matches(['#', '>', '-', '*', ' ']).replace("**", "").replace('`', ""))
+        .map(|l| {
+            let l = l.trim_start_matches(['#', '>', '-', '*', ' ']);
+            let l = l.strip_prefix("[ ] ").or_else(|| l.strip_prefix("[x] ")).or_else(|| l.strip_prefix("[X] ")).unwrap_or(l);
+            l.replace("**", "").replace('`', "")
+        })
         .filter(|l| !l.starts_with("{%") && !l.trim().is_empty())
         .collect::<Vec<_>>()
         .join(" ")
@@ -338,7 +342,7 @@ mod tests {
     fn links_parse() {
         let l = parse_links("see [[file:abc|My passport]] and [[page:p1]] and [[file:abc]] [[bad]] [[file: ]]");
         assert_eq!(l, vec![Link { kind: "file".into(), id: "abc".into() }, Link { kind: "page".into(), id: "p1".into() }]);
-        assert_eq!(plain_text("# Visa\n- bring [[file:abc|My passport]]"), "Visa bring My passport");
+        assert_eq!(plain_text("# Visa\n- bring [[file:abc|My passport]]\n- [x] done"), "Visa bring My passport done");
     }
 
     #[test]

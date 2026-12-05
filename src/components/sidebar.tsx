@@ -1,10 +1,11 @@
 import {
   Activity, CalendarClock, CalendarX2, ChevronRight, ChevronsUpDown, FolderSearch, Home, Inbox, KeyRound, Layers, LoaderCircle, Lock, Package, Pause, Plus, Search,
-  Settings, Sparkles, Star, FolderLock,
+  Settings, Sparkles, Star, FolderLock, Moon, NotebookText, Sun, FilePlus2,
 } from 'lucide-react';
 import { DropdownMenu } from 'radix-ui';
-import { useState, type ReactNode } from 'react';
-import { api, type DocFilter } from '@/lib/api';
+import { useEffect, useState, type ReactNode } from 'react';
+import { api, type DocFilter, type PageSummary } from '@/lib/api';
+import { setTheme } from '@/lib/theme';
 import { GROUP_TONE, iconByName } from '@/lib/meta';
 import { useApp, type Route } from '@/lib/store';
 import { cn, modKey, plural, shortPath } from '@/lib/utils';
@@ -116,6 +117,7 @@ export function Sidebar({ onSearch }: { onSearch(): void }) {
           <Kbd>K</Kbd>
         </button>
         <NavItem icon={<Home />} label="Home" active={route.name === 'home'} onClick={() => go({ name: 'home' })} />
+        <NavItem icon={<Sparkles className="text-purple" />} label="Ask Dossier" active={route.name === 'ask'} onClick={() => go({ name: 'ask' })} />
         <NavItem icon={<Layers />} label="All documents" count={facets.total} active={sameFilter(route, {})} onClick={() => docs({}, 'All documents')} />
         <NavItem
           icon={<Inbox />}
@@ -124,6 +126,7 @@ export function Sidebar({ onSearch }: { onSearch(): void }) {
           onClick={() => go({ name: 'inbox' })}
           trailing={facets.inbox > 0 ? <span className="rounded bg-signal-soft px-1 text-[11px] font-medium tabular-nums text-signal">{facets.inbox}</span> : undefined}
         />
+        <NavItem icon={<NotebookText />} label="Pages" active={route.name === 'pages'} onClick={() => go({ name: 'pages' })} />
         <NavItem icon={<Package />} label="Packs" active={route.name === 'packs'} onClick={() => go({ name: 'packs' })} />
         <NavItem icon={<FolderSearch />} label="Sources" active={route.name === 'sources'} onClick={() => go({ name: 'sources' })} />
         <NavItem icon={<KeyRound />} label="Delegation" active={route.name === 'delegation'} onClick={() => go({ name: 'delegation' })} />
@@ -131,6 +134,7 @@ export function Sidebar({ onSearch }: { onSearch(): void }) {
         <NavItem icon={<Settings />} label="Settings" active={route.name === 'settings'} onClick={() => go({ name: 'settings' })} />
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
+        <PagesSection />
         <Section title="Status">
           <NavItem icon={<CalendarClock className="text-amber" />} label="Expiring soon" count={facets.expiring} active={sameFilter(route, { status: 'expiring' })} onClick={() => docs({ status: 'expiring' }, 'Expiring soon')} />
           <NavItem icon={<CalendarX2 className="text-red" />} label="Expired" count={facets.expired} active={sameFilter(route, { status: 'expired' })} onClick={() => docs({ status: 'expired' }, 'Expired')} />
@@ -188,11 +192,64 @@ export function Sidebar({ onSearch }: { onSearch(): void }) {
         <button onClick={() => void pickFiles()} className="flex h-7 flex-1 items-center gap-2 rounded-md px-2 text-[13px] text-muted-foreground hover:bg-hover hover:text-foreground">
           <Plus className="size-4" /> Add files
         </button>
+        <ThemeToggle />
         <button onClick={lock} title="Lock the vault" className="flex h-7 items-center gap-1.5 rounded-md px-2 text-[13px] text-muted-foreground hover:bg-hover hover:text-foreground">
           <Lock className="size-3.5" /> Lock
         </button>
       </div>
     </aside>
+  );
+}
+
+function isDark() {
+  return document.documentElement.classList.contains('dark');
+}
+
+/** One click between light and dark (Settings has System too). */
+function ThemeToggle() {
+  const [dark, setDark] = useState(isDark);
+  return (
+    <button
+      onClick={() => {
+        setTheme(dark ? 'light' : 'dark');
+        setDark(!dark);
+      }}
+      title={dark ? 'Light mode' : 'Dark mode'}
+      aria-label={dark ? 'Light mode' : 'Dark mode'}
+      className="flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-hover hover:text-foreground"
+    >
+      {dark ? <Sun className="size-3.5" /> : <Moon className="size-3.5" />}
+    </button>
+  );
+}
+
+/** Starred pages first, then the most recently edited, like Notion's sidebar. */
+function PagesSection() {
+  const { route, go, version } = useApp();
+  const [pages, setPages] = useState<PageSummary[]>([]);
+  useEffect(() => {
+    void api.pages().then(setPages, () => {});
+  }, [version, route]);
+  const shown = [...pages.filter((p) => p.starred), ...pages.filter((p) => !p.starred)].slice(0, 8);
+  const create = async () => {
+    const out = await api.apply({ op: 'save_page', page: { id: '', title: 'Untitled', icon: '', body: '', tags: [], starred: false } });
+    go({ name: 'page', id: String(out.id) });
+  };
+  return (
+    <Section title="Pages">
+      {shown.map((p) => (
+        <div key={p.id}>
+            <NavItem
+              icon={p.icon ? <span className="text-[13px] leading-none">{p.icon}</span> : <NotebookText className="text-faint" />}
+              label={p.title}
+              active={route.name === 'page' && route.id === p.id}
+              onClick={() => go({ name: 'page', id: p.id })}
+              trailing={p.starred ? <Star className="size-3 fill-amber text-amber" /> : undefined}
+            />
+        </div>
+      ))}
+      <NavItem icon={<FilePlus2 className="text-faint" />} label={<span className="text-faint">New page</span>} onClick={() => void create()} />
+    </Section>
   );
 }
 

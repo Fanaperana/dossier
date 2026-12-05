@@ -72,11 +72,14 @@ fn dunce(p: &Path) -> std::path::PathBuf {
 }
 
 /// Is a file inside a folder the sweep never enters? Used by the live watcher.
-pub fn is_skipped_path(path: &Path, vault_dir: &Path) -> bool {
+/// Only folders below the source are checked, like a sweep: a source may itself live in a
+/// folder whose name is on the skip list (for example under AppData).
+pub fn is_skipped_path(path: &Path, vault_dir: &Path, source: &Path) -> bool {
     if path.starts_with(vault_dir) {
         return true;
     }
-    path.parent().into_iter().flat_map(|p| p.components()).any(|c| {
+    let inner = path.parent().and_then(|p| p.strip_prefix(source).ok()).unwrap_or(Path::new(""));
+    inner.components().any(|c| {
         let n = c.as_os_str().to_string_lossy().to_lowercase();
         (n.starts_with('.') && n.len() > 1) || (n.starts_with('$') && !n.ends_with(':')) || SKIP_DIRS.contains(&n.as_str())
     })
@@ -85,7 +88,15 @@ pub fn is_skipped_path(path: &Path, vault_dir: &Path) -> bool {
 /// Queue one file found by the watcher, with the same size rules as a sweep.
 pub fn queue_one(vault: &Vault, path: &Path) -> Result<bool> {
     let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
-    if !crate::extract::supported(&ext) || is_skipped_path(path, &dunce(vault.dir())) {
+    if !crate::extract::supported(&ext) {
+        return Ok(false);
+    }
+    let path_text = path.display().to_string().to_lowercase();
+    let Some(source) = sources(vault)?.into_iter().filter(|s| s.enabled).map(|s| s.path).find(|s| path_text.starts_with(&s.to_lowercase())) else {
+        return Ok(false);
+    };
+    let path = &std::path::PathBuf::from(format!("{}{}", source, &path.display().to_string()[source.len()..]));
+    if is_skipped_path(path, &dunce(vault.dir()), Path::new(&source)) {
         return Ok(false);
     }
     let Ok(meta) = std::fs::metadata(path) else { return Ok(false) };

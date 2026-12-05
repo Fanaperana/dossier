@@ -436,7 +436,8 @@ export const api = {
   writeExport: (path: string, bytes: Uint8Array) => invoke<void>('write_export', bytes, { headers: { 'x-path': encodeURIComponent(path) } }),
   ask: (question: string) => invoke<Answer>('ask', { question }),
   aiWrite: (instruction: string, page: string, docIds: string[]) => invoke<string>('ai_write', { instruction, page, docIds }),
-  aiFillForm: (fields: FormField[], docIds: string[]) => invoke<Record<string, string>>('ai_fill_form', { fields, docIds }),
+  /** `formId`: the form's own document, so the AI also reads its printed labels and instructions. */
+  aiFillForm: (fields: FormField[], docIds: string[], formId?: string) => invoke<Record<string, string>>('ai_fill_form', { fields, docIds, formId: formId ?? null }),
   clipIdea: (text: string) => invoke<ClipIdea>('clip_idea', { text }),
 };
 
