@@ -5,3 +5,4 @@ src-tauri/gen/
 tmp/
 *.log
 formal/kani-*.log
+.claude/worktrees/
