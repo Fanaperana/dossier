@@ -12,12 +12,25 @@ pub const FILE_NAME: &str = "index.db";
 /// Open (or create) the index with a raw 256-bit key. A wrong key fails on the first read.
 pub fn open(dir: &Path, key: &Key) -> Result<Connection> {
     let conn = Connection::open(dir.join(FILE_NAME))?;
-    let hex_key = zeroize::Zeroizing::new(hex::encode(key.0));
-    conn.execute_batch(&format!("PRAGMA key = \"x'{}'\";", hex_key.as_str()))?;
+    conn.execute_batch(&key_pragma(key))?;
     conn.query_row("SELECT count(*) FROM sqlite_master", [], |_| Ok(())).map_err(|_| Error::BadKey)?;
     conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY;")?;
     migrate(&conn)?;
     Ok(conn)
+}
+
+/// `PRAGMA key = "x'<hex>'";`, built in one buffer that is wiped when dropped (no `format!`
+/// temporaries holding the key). The capacity is exact, so pushing never reallocates and
+/// leaves no unwiped copy behind.
+fn key_pragma(key: &Key) -> zeroize::Zeroizing<String> {
+    const HEAD: &str = "PRAGMA key = \"x'";
+    const TAIL: &str = "'\";";
+    let hex_key = zeroize::Zeroizing::new(hex::encode(key.0));
+    let mut s = zeroize::Zeroizing::new(String::with_capacity(HEAD.len() + hex_key.len() + TAIL.len()));
+    s.push_str(HEAD);
+    s.push_str(&hex_key);
+    s.push_str(TAIL);
+    s
 }
 
 const MIGRATIONS: &[&str] = &[
@@ -200,4 +213,18 @@ pub fn get_setting(conn: &Connection, key: &str) -> Result<Option<String>> {
 pub fn set_setting(conn: &Connection, key: &str, value: &str) -> Result<()> {
     conn.execute("INSERT INTO settings(key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value", [key, value])?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn key_pragma_is_one_exact_buffer() {
+        let key = Key([0xAB; 32]);
+        let p = key_pragma(&key);
+        assert_eq!(p.as_str(), format!("PRAGMA key = \"x'{}'\";", "ab".repeat(32)));
+        // Exact capacity: the buffer was never reallocated, so no unwiped copy was left behind.
+        assert_eq!(p.capacity(), p.len());
+    }
 }

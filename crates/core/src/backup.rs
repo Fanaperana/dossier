@@ -112,12 +112,31 @@ fn open(path: &Path) -> Result<zip::ZipArchive<std::fs::File>> {
 pub fn inspect(path: &Path) -> Result<Manifest> {
     let mut z = open(path)?;
     let mut s = String::new();
-    z.by_name(MANIFEST).map_err(|_| Error::Invalid("this is not a Dossier backup file".into()))?.read_to_string(&mut s)?;
+    z.by_name(MANIFEST).map_err(|_| Error::Invalid("this is not a Dossier backup file".into()))?.take(MAX_MANIFEST + 1).read_to_string(&mut s)?;
+    if s.len() as u64 > MAX_MANIFEST {
+        return Err(Error::Corrupt("backup manifest is too large".into()));
+    }
     let m: Manifest = serde_json::from_str(&s).map_err(|e| Error::Corrupt(format!("backup manifest: {e}")))?;
     if m.format != 1 {
         return Err(Error::Invalid(format!("backup format {} is newer than this app", m.format)));
     }
     Ok(m)
+}
+
+/// A manifest line is about 130 bytes, so 16 MB holds over 100,000 files (1 MB would cap a
+/// vault at about 8,000 blobs). Read limits stop a deflate bomb before it fills memory.
+const MAX_MANIFEST: u64 = 16 * 1024 * 1024;
+/// No vault file is larger than this; the zip reader also stops at an entry's declared size.
+const MAX_ENTRY: u64 = 2 * 1024 * 1024 * 1024;
+
+/// Read at most `limit` bytes; more than that is an error, never an allocation.
+fn read_limited(r: impl Read, limit: u64) -> std::io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    r.take(limit + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > limit {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "entry is too large"));
+    }
+    Ok(bytes)
 }
 
 /// Only the vault's own files may come out of a backup (no `..`, no other paths).
@@ -158,8 +177,9 @@ pub fn restore(path: &Path, dest: &Path) -> Result<Manifest> {
             if !allowed(name) {
                 return Err(Error::Corrupt(format!("unexpected file {name} in the backup")));
             }
-            let mut bytes = Vec::new();
-            z.by_name(name).map_err(|_| Error::Corrupt(format!("{name} is missing from the backup")))?.read_to_end(&mut bytes).map_err(|_| Error::Corrupt(format!("{name} is damaged in the backup")))?;
+            let entry = z.by_name(name).map_err(|_| Error::Corrupt(format!("{name} is missing from the backup")))?;
+            let limit = entry.size().min(MAX_ENTRY);
+            let bytes = read_limited(entry, limit).map_err(|_| Error::Corrupt(format!("{name} is damaged in the backup")))?;
             if &blake3::hash(&bytes).to_hex().to_string() != want {
                 return Err(Error::Corrupt(format!("{name} is damaged in the backup")));
             }
@@ -252,5 +272,29 @@ mod tests {
     fn only_vault_paths_are_allowed() {
         assert!(allowed("vault.json") && allowed("index.db") && allowed("blobs/ab/ab12"));
         assert!(!allowed("../evil") && !allowed("blobs/../x") && !allowed("blobs/ab/../../x") && !allowed("other.exe"));
+    }
+
+    #[test]
+    fn a_deflate_bomb_is_refused_without_reading_it_all() {
+        // A valid manifest padded to 24 MB with spaces: about 24 KB once deflated.
+        let dir = tempfile::tempdir().unwrap();
+        let bomb = dir.path().join("bomb.dossier");
+        let mut z = zip::ZipWriter::new(std::fs::File::create(&bomb).unwrap());
+        let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        z.start_file(MANIFEST, opts).unwrap();
+        let json = r#"{"format":1,"app_version":"0","vault_id":"x","vault_name":"x","created_at":"x","documents":0,"pages":0,"files":{}}"#;
+        z.write_all(json.as_bytes()).unwrap();
+        let pad = vec![b' '; 1024 * 1024];
+        for _ in 0..24 {
+            z.write_all(&pad).unwrap();
+        }
+        z.finish().unwrap();
+        assert!(std::fs::metadata(&bomb).unwrap().len() < 1024 * 1024);
+        assert!(matches!(inspect(&bomb), Err(Error::Corrupt(ref m)) if m.contains("too large")));
+        assert!(restore(&bomb, &dir.path().join("out")).is_err());
+
+        // Entries: never more than the limit, and an error instead of a cut-off copy.
+        assert_eq!(read_limited(&[1u8; 10][..], 10).unwrap().len(), 10);
+        assert!(read_limited(std::io::repeat(0), 1024).is_err(), "an endless entry stops at the limit");
     }
 }

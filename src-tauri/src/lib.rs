@@ -158,6 +158,7 @@ struct Created {
 
 #[tauri::command]
 async fn vault_create(app: AppHandle, st: State<'_, AppState>, path: String, name: String, passphrase: String) -> Res<Created> {
+    let passphrase = zeroize::Zeroizing::new(passphrase);
     let p = PathBuf::from(&path);
     let n = name.clone();
     let (vault, recovery_key) = blocking(move || Vault::create(&p, &n, &passphrase)).await?;
@@ -168,6 +169,7 @@ async fn vault_create(app: AppHandle, st: State<'_, AppState>, path: String, nam
 
 #[tauri::command]
 async fn vault_unlock(app: AppHandle, st: State<'_, AppState>, path: String, secret: String, recovery: bool, force: Option<bool>) -> Res<VaultInfo> {
+    let secret = zeroize::Zeroizing::new(secret);
     let p = PathBuf::from(&path);
     // Refuses while another PC holds the vault, unless the user chose "Open anyway" (`force`).
     let vault = blocking(move || Vault::unlock_checked(&p, &secret, recovery, force.unwrap_or(false))).await?;
@@ -183,6 +185,7 @@ fn vault_lock(app: AppHandle, st: State<AppState>) {
 
 #[tauri::command]
 async fn vault_change_passphrase(st: State<'_, AppState>, current: String, new: String) -> Res<()> {
+    let (current, new) = (zeroize::Zeroizing::new(current), zeroize::Zeroizing::new(new));
     let v = st.vault()?;
     blocking(move || v.change_passphrase(&current, &new)).await
 }
@@ -556,8 +559,9 @@ fn touch(st: State<AppState>) {
 pub fn run() {
     let builder = tauri::Builder::default().plugin(tauri_plugin_dialog::init());
     // Debug builds only: lets the Tauri MCP server drive the window for end-to-end tests.
-    // Bound to 127.0.0.1, never in release builds.
-    #[cfg(debug_assertions)]
+    // Bound to 127.0.0.1. Only with the `mcp-bridge` feature (`pnpm dev:app`) in a debug build:
+    // a release build does not link the plugin at all.
+    #[cfg(all(debug_assertions, feature = "mcp-bridge"))]
     let builder = builder.plugin(tauri_plugin_mcp_bridge::init_with_config(tauri_plugin_mcp_bridge::Config::localhost_only()));
     builder
         .register_asynchronous_uri_scheme_protocol("dossier", protocol::handle)

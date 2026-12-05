@@ -1124,6 +1124,7 @@ dependencies = [
  "tauri-plugin-dialog",
  "tauri-plugin-mcp-bridge",
  "tokio",
+ "zeroize",
 ]
 
 [[package]]

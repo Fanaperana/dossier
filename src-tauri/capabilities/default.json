@@ -9,7 +9,6 @@
     "core:default",
     "core:window:allow-destroy",
     "dialog:allow-open",
-    "dialog:allow-save",
-    "mcp-bridge:default"
+    "dialog:allow-save"
   ]
 }

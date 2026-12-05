@@ -3,8 +3,10 @@ import { useApp } from '@/lib/store';
 import { cn } from '@/lib/utils';
 import { TagPill } from './ui';
 
+/** Same rule as `dossier_pure::tags::normalize`: leading `#` and spaces in any mix are dropped
+ *  ("# #tax" is "tax", "# #" is no tag), words are joined by `-`, lower case. */
 export function normalizeTag(t: string) {
-  return t.trim().replace(/^#+/, '').trim().toLowerCase().split(/\s+/).filter(Boolean).join('-');
+  return t.replace(/^[\s#]+/u, '').toLowerCase().split(/\s+/u).filter(Boolean).join('-');
 }
 
 /** Tag chips with an inline input. Enter or comma adds, Backspace on empty removes the last. */

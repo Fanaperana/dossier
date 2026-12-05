@@ -127,7 +127,105 @@ async fn refuses_bad_tokens_hosts_and_locked_vaults() {
     assert_eq!(s, StatusCode::FORBIDDEN);
     *f.shared.write().unwrap() = None;
     let (s, _) = rpc(&f, Some(&f.token), HOST, "tools/list", json!({})).await;
-    assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn a_locked_vault_answers_like_a_bad_token() {
+    let f = fixture(Scope::default());
+    let unlocked_bad = rpc(&f, Some("dsk_0000"), HOST, "tools/list", json!({})).await;
+    let unlocked_none = rpc(&f, None, HOST, "tools/list", json!({})).await;
+    *f.shared.write().unwrap() = None;
+    let locked_none = rpc(&f, None, HOST, "tools/list", json!({})).await;
+    let locked_bad = rpc(&f, Some("dsk_0000"), HOST, "tools/list", json!({})).await;
+    assert_eq!(unlocked_bad.0, StatusCode::UNAUTHORIZED);
+    for r in [&unlocked_none, &locked_none, &locked_bad] {
+        assert_eq!(r, &unlocked_bad, "status and body must not tell a locked vault from a bad token");
+    }
+}
+
+async fn rpc_from(f: &Fixture, origin: &str) -> StatusCode {
+    let req = Request::post("/mcp").header("content-type", "application/json").header("host", HOST).header("origin", origin).header("authorization", format!("Bearer {}", f.token));
+    let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "ping" });
+    crate::router(f.shared.clone(), PORT).oneshot(req.body(Body::from(body.to_string())).unwrap()).await.unwrap().status()
+}
+
+#[tokio::test]
+async fn origin_must_be_exactly_loopback() {
+    let f = fixture(Scope::default());
+    for ok in ["http://127.0.0.1", "http://127.0.0.1:47999", "http://localhost:1440", "http://[::1]:8080", "https://localhost", "http://LOCALHOST:5"] {
+        assert_eq!(rpc_from(&f, ok).await, StatusCode::OK, "{ok}");
+    }
+    for bad in [
+        "http://localhost.evil.com",
+        "http://127.0.0.1.evil.com",
+        "http://localhost:80.evil.com",
+        "http://localhost@evil.com",
+        "http://evil.com#http://localhost",
+        "http://[::1].evil.com",
+        "http://localhost:",
+        "http://localhost/path",
+        "null",
+        "file://localhost",
+    ] {
+        assert_eq!(rpc_from(&f, bad).await, StatusCode::FORBIDDEN, "{bad}");
+    }
+}
+
+#[tokio::test]
+async fn facts_only_tokens_cannot_probe_the_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let (v, _) = Vault::create(dir.path(), "Test", "test passphrase").unwrap();
+    let id = dossier_core::docs::insert(
+        &v,
+        NewDoc {
+            file_name: "w2.txt".into(),
+            ext: "txt".into(),
+            mime: "text/plain".into(),
+            bytes: b"W-2 wages; diagnosis zebrafinch".to_vec(),
+            thumb: None,
+            view: None,
+            pages: 1,
+            text: "W-2 wages; diagnosis zebrafinch".into(),
+            source_path: None,
+            guess: Some(Guess {
+                doc_type: "tax_form".into(),
+                title: "W-2 2025".into(),
+                holder: Some("Jane Sample".into()),
+                summary: "Mentions zebrafinch".into(),
+                tags: vec!["tax".into()],
+                source: "ai".into(),
+                ..Default::default()
+            }),
+        },
+    )
+    .unwrap();
+    let token = |read_files: bool| {
+        let out = apply(&v, &Actor::User, Change::CreateToken { name: "t".into(), scope: Scope { read_files, ..Default::default() }, expires_at: None }).unwrap();
+        out["token"].as_str().unwrap().to_string()
+    };
+    let (facts, files) = (token(false), token(true));
+    let f = Fixture { _dir: dir, shared: Arc::new(RwLock::new(Some(Arc::new(v)))), token: facts.clone(), passport: String::new(), w2: id.clone() };
+    let search = |t: String, q: &'static str| {
+        let f = &f;
+        async move { tool_text(&rpc(f, Some(&t), HOST, "tools/call", json!({ "name": "search_documents", "arguments": { "query": q } })).await.1) }
+    };
+    // A word only in the text: hidden from facts-only tokens, found with read_files.
+    assert!(!search(facts.clone(), "zebrafinch").await.contains(&id));
+    assert!(search(files.clone(), "zebrafinch").await.contains(&id));
+    // Facts still match: holder, title prefix, tag, type.
+    for q in ["jane", "w-2", "tax", "tax_form", "2025"] {
+        assert!(search(facts.clone(), q).await.contains(&id), "facts search for {q}");
+    }
+    // get_document: no summary without read_files.
+    let get = |t: String| {
+        let f = &f;
+        let id = id.clone();
+        async move { tool_text(&rpc(f, Some(&t), HOST, "tools/call", json!({ "name": "get_document", "arguments": { "id": id } })).await.1) }
+    };
+    let g = get(facts).await;
+    assert!(g.contains("Jane Sample") && !g.contains("zebrafinch") && !g.contains("summary"), "{g}");
+    assert!(get(files).await.contains("zebrafinch"));
 }
 
 mod no_leak {
