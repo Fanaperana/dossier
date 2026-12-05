@@ -68,7 +68,7 @@ copy.
 ## Agents (delegation)
 
 - A token sees only the documents in its scope. Others do not exist for it.
-- A facts-only token cannot read files, their text or their summaries. It does see notes and extra properties.
+- A facts-only token cannot read files, their text, their summaries, notes or extra properties.
 - No token can delete documents or see other tokens.
 - Every agent call is written to the activity log.
 - The token itself is shown once; Dossier keeps only a hash of it.
@@ -79,8 +79,8 @@ copy.
   the vault is unlocked, or from someone who watches you type your passphrase.
 - A synced vault folder used on two PCs at once can be damaged. Dossier warns you (see
   [chapter 2](02-lock-unlock-and-recovery.md#a-vault-open-on-another-pc)), but it does not sync.
-- A redaction in the PDF editor removes the text from the saved file, but **Save** keeps the old file as a version inside
-  the vault. Use **Save as new** and delete the original if the text must leave the vault too.
+- A redaction in the PDF editor removes the text from the saved file. On **Save**, choose **Save and delete older
+  versions** so the unredacted file leaves the vault too. Backups made before still hold it.
 - Exports are plain files. Anyone with access to your PC can open them.
 - The test documents used to measure the AI are clean, fake renders. Real phone photos (blur, glare, folds) give worse
   results. Every value can be corrected.

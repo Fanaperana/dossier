@@ -4,7 +4,7 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use dossier_core::change::{apply, Actor, Change};
 use dossier_core::docs::NewDoc;
-use dossier_core::model::Guess;
+use dossier_core::model::{DocPatch, Guess};
 use dossier_core::tokens::Scope;
 use dossier_core::Vault;
 use serde_json::{json, Value};
@@ -200,6 +200,9 @@ async fn facts_only_tokens_cannot_probe_the_text() {
         },
     )
     .unwrap();
+    // Notes and extra properties are free text: only for tokens that may read the files.
+    let patch = DocPatch { notes: Some("note quokka".into()), fields: Some([("Account".to_string(), "wallaby-77".to_string())].into()), ..Default::default() };
+    apply(&v, &Actor::User, Change::UpdateDoc { id: id.clone(), patch }).unwrap();
     let token = |read_files: bool| {
         let out = apply(&v, &Actor::User, Change::CreateToken { name: "t".into(), scope: Scope { read_files, ..Default::default() }, expires_at: None }).unwrap();
         out["token"].as_str().unwrap().to_string()
@@ -225,7 +228,9 @@ async fn facts_only_tokens_cannot_probe_the_text() {
     };
     let g = get(facts).await;
     assert!(g.contains("Jane Sample") && !g.contains("zebrafinch") && !g.contains("summary"), "{g}");
-    assert!(get(files).await.contains("zebrafinch"));
+    assert!(!g.contains("quokka") && !g.contains("wallaby") && !g.contains("notes") && !g.contains("fields"), "{g}");
+    let g = get(files).await;
+    assert!(g.contains("zebrafinch") && g.contains("quokka") && g.contains("wallaby-77"), "{g}");
 }
 
 mod no_leak {

@@ -37,9 +37,9 @@ The card at the top says one of:
 3. **Only documents with one of these tags**: type tags such as `tax`. Leave empty for no tag limit.
 4. **Only these types**: pick types (hold `Ctrl` to pick several). Leave empty for no type limit.
 5. **Read the files and their full text**:
-   - Off (the default): **facts only**. The agent sees the type, dates, holder, number, tags, notes and extra
-     properties. It cannot read the file, its text or its summary.
-   - On: the agent can also read the full text and get the file itself.
+   - Off (the default): **facts only**. The agent sees the type, dates, holder, number and tags. It cannot read the
+     file, its text, its summary, your notes or the extra properties.
+   - On: the agent can also read the full text, the summary, the notes and extra properties, and get the file itself.
 6. **Change facts and tags**: lets the agent edit facts and add tags. *It can never delete documents or see other tokens.*
 7. **Expires**: an end date. Leave empty for no end date. Past dates cannot be picked.
 8. Click **Create token**.
@@ -102,7 +102,7 @@ The agent must run on the same PC. Dossier must be running, with the vault unloc
 | Tool the agent sees | What it does | Needs |
 | --- | --- | --- |
 | `search_documents` | Search the documents in scope. Facts-only tokens search the facts only (title, type, holder, number, country, dates, tags), not the text. | Any token |
-| `get_document` | The facts of one document: type, country, holder, number, dates, issuer, tags, notes, extra properties, file name and size. The summary only with file access. | Any token |
+| `get_document` | The facts of one document: type, country, holder, number, dates, issuer, tags, file name and size. The summary, notes and extra properties only with file access. | Any token |
 | `list_expiring` | Documents that expire within N days (90 by default), and expired ones. | Any token |
 | `list_packs`, `check_pack` | The packs, and what is ready or missing in one (counting only documents in scope). | Any token |
 | `read_document_text` | The full text read from a document. | **Read the files** |
@@ -112,9 +112,6 @@ The agent must run on the same PC. Dossier must be running, with the vault unloc
 
 An agent can never delete documents, see other tokens, see pages, or see documents outside its scope. When it asks for
 a document outside its scope, the answer is *no document with id …*, the same as for a document that does not exist.
-
-Note: Notes and extra properties count as facts. Do not write anything in a document's notes that a facts-only agent
-must not see.
 
 ## The token list
 
