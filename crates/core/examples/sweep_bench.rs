@@ -1,0 +1,92 @@
+//! Measure the sweep → OCR → AI pipeline on a fixtures folder with `truth.json`.
+//!
+//!   node scripts/fixtures/make.mjs
+//!   cargo run --release -p dossier-core --example sweep_bench -- tmp/fixtures
+//!
+//! Prints one row per file and the share of documents with the right type, country and expiry.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use dossier_core::jobs::Jobs;
+use dossier_core::{Vault, inbox};
+use serde_json::Value;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let fixtures = std::env::args().nth(1).unwrap_or_else(|| "tmp/fixtures".into());
+    let fixtures = std::fs::canonicalize(&fixtures)?;
+    let root = fixtures.display().to_string().trim_start_matches(r"\\?\").to_string();
+    let truth: BTreeMap<String, Value> = serde_json::from_str(&std::fs::read_to_string(fixtures.join("truth.json"))?)?;
+
+    let dir = std::env::temp_dir().join(format!("dossier-bench-{}", std::process::id()));
+    let (vault, _) = Vault::create(&dir, "Bench", "benchmark passphrase")?;
+    let vault = Arc::new(vault);
+    dossier_core::change::apply(&vault, &dossier_core::change::Actor::User, dossier_core::change::Change::AddSource { path: root.clone() })?;
+
+    let start = Instant::now();
+    let jobs = Jobs::start(vault.clone(), Arc::new(|_| {}));
+    jobs.sweep_now();
+    // Wait until the worker has swept and the queue is empty.
+    std::thread::sleep(Duration::from_millis(500));
+    loop {
+        std::thread::sleep(Duration::from_millis(300));
+        let p = jobs.progress();
+        let c = inbox::counts(&vault)?;
+        if p.phase == "idle" && c.queued == 0 && start.elapsed() > Duration::from_secs(2) {
+            break;
+        }
+    }
+    let total = start.elapsed();
+    jobs.stop();
+
+    let mut rows = Vec::new();
+    for state in ["pending", "not_doc", "duplicate", "error"] {
+        rows.extend(inbox::list(&vault, state, 1000)?);
+    }
+    let (mut docs, mut ty, mut co, mut ex, mut junk_ok, mut junk, mut all3) = (0, 0, 0, 0, 0, 0, 0);
+    let mut dup_found = false;
+    println!("{:<48} {:<10} {:<24} {:<4} {:<11} verdict", "file", "state", "type", "cty", "expiry");
+    for c in &rows {
+        let rel = c.path.trim_start_matches(&root).trim_start_matches(['\\', '/']).replace('\\', "/");
+        let Some(t) = truth.get(&rel) else { continue };
+        let g = c.guess.clone().unwrap_or_default();
+        let verdict = if t.get("twin").is_some() && c.state == "duplicate" {
+            dup_found = true;
+            "ok (duplicate of its twin)".to_string()
+        } else if t["doc_type"].is_null() {
+            junk += 1;
+            if c.state == "not_doc" {
+                junk_ok += 1;
+                "ok (skipped)".into()
+            } else {
+                "MISS: junk kept".into()
+            }
+        } else {
+            docs += 1;
+            let type_ok = c.state == "pending" && g.doc_type == t["doc_type"].as_str().unwrap_or_default();
+            let country_ok = g.country.as_deref() == t["country"].as_str();
+            let expiry_ok = g.expiry_date.as_deref() == t["expiry"].as_str();
+            ty += type_ok as i32;
+            co += country_ok as i32;
+            ex += expiry_ok as i32;
+            let miss: Vec<&str> = [(!type_ok).then_some("type"), (!country_ok).then_some("country"), (!expiry_ok).then_some("expiry")].into_iter().flatten().collect();
+            all3 += miss.is_empty() as i32;
+            if miss.is_empty() { "ok".into() } else { format!("MISS: {}", miss.join(", ")) }
+        };
+        println!("{:<48} {:<10} {:<24} {:<4} {:<11} {}", rel.chars().take(47).collect::<String>(), c.state, g.doc_type, g.country.as_deref().unwrap_or("-"), g.expiry_date.as_deref().unwrap_or("-"), verdict);
+        if let Some(r) = &c.reason
+            && c.state == "error"
+        {
+            println!("    error: {r}");
+        }
+    }
+    let pct = |n: i32, d: i32| if d == 0 { 0.0 } else { 100.0 * n as f64 / d as f64 };
+    println!();
+    println!("documents: {docs}  type {:.0}%  country {:.0}%  expiry {:.0}%  all three {:.0}%", pct(ty, docs), pct(co, docs), pct(ex, docs), pct(all3, docs));
+    println!("junk skipped {junk_ok}/{junk}  duplicate found: {dup_found}");
+    println!("total {:.1} s for {} files ({:.1} s per file, model load included)", total.as_secs_f64(), rows.len(), total.as_secs_f64() / rows.len().max(1) as f64);
+    drop(vault);
+    let _ = std::fs::remove_dir_all(&dir);
+    Ok(())
+}

@@ -1,0 +1,362 @@
+//! The background worker: sweep sources, read queued files (OCR), ask the local AI what they
+//! are, fill the Inbox, and keep search vectors up to date. One thread; the GPU is the limit.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use rusqlite::{params, OptionalExtension};
+use serde::Serialize;
+
+use crate::ai::{Ai, AiConfig};
+use crate::error::Result;
+use crate::model::Guess;
+use crate::vault::Vault;
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Progress {
+    /// `idle`, `sweeping`, `reading`, `understanding`, `indexing`, `paused`.
+    pub phase: String,
+    pub queued: i64,
+    pub done: u64,
+    pub current: Option<String>,
+    pub swept_files: u64,
+    pub last_error: Option<String>,
+    pub ai_ready: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Event {
+    Progress(Progress),
+    /// Data changed: the UI should reload `inbox` or `documents`.
+    Changed { what: &'static str },
+}
+
+pub type Notify = Arc<dyn Fn(Event) + Send + Sync>;
+
+struct Shared {
+    vault: Arc<Vault>,
+    stop: AtomicBool,
+    paused: AtomicBool,
+    sweep: AtomicBool,
+    wake: Mutex<bool>,
+    cv: Condvar,
+    progress: Mutex<Progress>,
+    notify: Notify,
+}
+
+pub struct Jobs {
+    shared: Arc<Shared>,
+    handle: Mutex<Option<JoinHandle<()>>>,
+}
+
+pub fn ai_config(vault: &Vault) -> AiConfig {
+    vault
+        .conn()
+        .ok()
+        .and_then(|c| crate::db::get_setting(&c, "ai").ok().flatten())
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+fn setting_bool(vault: &Vault, key: &str, default: bool) -> bool {
+    vault.conn().ok().and_then(|c| crate::db::get_setting(&c, key).ok().flatten()).map(|v| v == "true").unwrap_or(default)
+}
+
+impl Jobs {
+    pub fn start(vault: Arc<Vault>, notify: Notify) -> Jobs {
+        let shared = Arc::new(Shared {
+            vault,
+            stop: AtomicBool::new(false),
+            paused: AtomicBool::new(false),
+            sweep: AtomicBool::new(false),
+            wake: Mutex::new(false),
+            cv: Condvar::new(),
+            progress: Mutex::new(Progress { phase: "idle".into(), ..Default::default() }),
+            notify,
+        });
+        let s = shared.clone();
+        let handle = std::thread::Builder::new().name("dossier-jobs".into()).spawn(move || run(&s)).ok();
+        Jobs { shared, handle: Mutex::new(handle) }
+    }
+
+    pub fn wake(&self) {
+        if let Ok(mut w) = self.shared.wake.lock() {
+            *w = true;
+        }
+        self.shared.cv.notify_all();
+    }
+
+    pub fn sweep_now(&self) {
+        self.shared.sweep.store(true, Ordering::SeqCst);
+        self.wake();
+    }
+
+    pub fn set_paused(&self, paused: bool) {
+        self.shared.paused.store(paused, Ordering::SeqCst);
+        self.wake();
+    }
+
+    pub fn progress(&self) -> Progress {
+        self.shared.progress.lock().map(|p| p.clone()).unwrap_or_default()
+    }
+
+    /// Stop the worker and wait for it. Called before the vault locks.
+    pub fn stop(&self) {
+        self.shared.stop.store(true, Ordering::SeqCst);
+        self.wake();
+        if let Some(h) = self.handle.lock().ok().and_then(|mut h| h.take()) {
+            let _ = h.join();
+        }
+    }
+}
+
+impl Drop for Jobs {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+fn set(s: &Shared, f: impl FnOnce(&mut Progress)) {
+    let snap = {
+        let Ok(mut p) = s.progress.lock() else { return };
+        f(&mut p);
+        p.clone()
+    };
+    (s.notify)(Event::Progress(snap));
+}
+
+fn run(s: &Shared) {
+    let mut ai: Option<(Ai, bool, bool, Instant)> = None;
+    loop {
+        if s.stop.load(Ordering::SeqCst) {
+            return;
+        }
+        if s.paused.load(Ordering::SeqCst) {
+            set(s, |p| p.phase = "paused".into());
+            wait(s, Duration::from_secs(3600));
+            continue;
+        }
+        // Refresh the AI handle and its status every 60 s.
+        if ai.as_ref().is_none_or(|(_, _, _, t)| t.elapsed() > Duration::from_secs(60)) {
+            let cfg = ai_config(&s.vault);
+            ai = if cfg.enabled {
+                Ai::new(cfg).ok().map(|a| {
+                    let st = a.status();
+                    let ok = st.reachable && (st.text_ready || st.vision_ready);
+                    (a, ok, st.vision_ready, Instant::now())
+                })
+            } else {
+                None
+            };
+            let ready = ai.as_ref().is_some_and(|a| a.1);
+            set(s, |p| p.ai_ready = ready);
+        }
+        let ai_ref = ai.as_ref().filter(|a| a.1).map(|(a, _, vision, _)| (a, *vision));
+
+        if s.sweep.swap(false, Ordering::SeqCst) {
+            set(s, |p| {
+                p.phase = "sweeping".into();
+                p.swept_files = 0;
+            });
+            let cancel = || s.stop.load(Ordering::SeqCst);
+            let mut last = Instant::now();
+            let r = crate::scan::sweep(&s.vault, &cancel, |n| {
+                if last.elapsed() > Duration::from_millis(250) {
+                    last = Instant::now();
+                    set(s, |p| p.swept_files = n);
+                }
+            });
+            if let Err(e) = r {
+                set(s, |p| p.last_error = Some(e.to_string()));
+            }
+            (s.notify)(Event::Changed { what: "sources" });
+            continue;
+        }
+
+        let step = process_one(s, ai_ref).and_then(|did| if did { Ok(true) } else { ai_one_document(s, ai_ref) }).and_then(|did| if did { Ok(true) } else { embed_one(s, ai_ref) });
+        match step {
+            Ok(true) => continue,
+            Ok(false) => {
+                set(s, |p| {
+                    p.phase = "idle".into();
+                    p.current = None;
+                    p.queued = 0;
+                });
+                wait(s, Duration::from_secs(30));
+            }
+            Err(e) => {
+                set(s, |p| p.last_error = Some(e.to_string()));
+                wait(s, Duration::from_secs(5));
+            }
+        }
+    }
+}
+
+fn wait(s: &Shared, d: Duration) {
+    let Ok(guard) = s.wake.lock() else { return };
+    let (mut g, _) = s.cv.wait_timeout_while(guard, d, |woken| !*woken).unwrap_or_else(|e| e.into_inner());
+    *g = false;
+}
+
+fn letters(t: &str) -> usize {
+    t.chars().filter(|c| c.is_alphanumeric()).count()
+}
+
+/// Read one queued file and decide where it goes. Returns false when the queue is empty.
+fn process_one(s: &Shared, ai: Option<(&Ai, bool)>) -> Result<bool> {
+    let v = &s.vault;
+    let row: Option<(String, String, String, bool)> = v
+        .conn()?
+        .query_row("SELECT id, path, ext, explicit FROM candidates WHERE state = 'queued' AND attempts < 3 ORDER BY explicit DESC, found_at LIMIT 1", [], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })
+        .optional()?;
+    let Some((id, path, ext, explicit)) = row else { return Ok(false) };
+    let queued: i64 = v.conn()?.query_row("SELECT count(*) FROM candidates WHERE state = 'queued'", [], |r| r.get(0))?;
+    let name = std::path::Path::new(&path).file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+    set(s, |p| {
+        p.phase = "reading".into();
+        p.current = Some(name.clone());
+        p.queued = queued;
+    });
+    v.conn()?.execute("UPDATE candidates SET attempts = attempts + 1 WHERE id = ?1", [&id])?;
+    let outcome = read_candidate(s, &id, &path, &name, &ext, explicit, ai);
+    if let Err(e) = outcome {
+        v.conn()?.execute("UPDATE candidates SET state = 'error', reason = ?2 WHERE id = ?1", params![id, e.to_string()])?;
+    }
+    set(s, |p| p.done += 1);
+    (s.notify)(Event::Changed { what: "inbox" });
+    Ok(true)
+}
+
+fn read_candidate(s: &Shared, id: &str, path: &str, name: &str, ext: &str, explicit: bool, ai: Option<(&Ai, bool)>) -> Result<()> {
+    let v = &s.vault;
+    let bytes = std::fs::read(path)?;
+    let hash = blake3::hash(&bytes).to_hex().to_string();
+    let existing: Option<String> = v.conn()?.query_row("SELECT id FROM documents WHERE hash = ?1", [&hash], |r| r.get(0)).optional()?;
+    if let Some(doc) = existing {
+        v.conn()?.execute("UPDATE candidates SET state = 'duplicate', hash = ?2, doc_id = ?3, reason = 'already in the vault' WHERE id = ?1", params![id, hash, doc])?;
+        return Ok(());
+    }
+    let twin: Option<String> = v.conn()?.query_row("SELECT path FROM candidates WHERE hash = ?1 AND id <> ?2 AND state = 'pending'", params![hash, id], |r| r.get(0)).optional()?;
+    if let Some(other) = twin {
+        v.conn()?.execute("UPDATE candidates SET state = 'duplicate', hash = ?2, reason = ?3 WHERE id = ?1", params![id, hash, format!("same file as {other}")])?;
+        return Ok(());
+    }
+    let ex = crate::extract::extract(&bytes, ext)?;
+    let (score, kw_type) = crate::doctypes::keyword_guess(&ex.text);
+    let n = letters(&ex.text);
+    let mut guess = Guess {
+        is_document: score >= 0.35,
+        doc_type: kw_type.unwrap_or("other").into(),
+        title: crate::docs::stem(name),
+        confidence: f64::from(score),
+        source: "keywords".into(),
+        ..Default::default()
+    };
+    // Photos with almost no text and no document words skip the AI: they are not documents.
+    let worth_ai = explicit || score >= 0.15 || n >= 40 || !crate::extract::IMAGE_EXTS.contains(&ext);
+    if !worth_ai {
+        store(v, id, &hash, &ex, score, &guess, "not_doc", Some("no text found"))?;
+        return Ok(());
+    }
+    if let Some((ai, vision)) = ai {
+        set(s, |p| p.phase = "understanding".into());
+        let use_vision = vision && Ai::needs_vision(&ex.text, ex.method == "ocr");
+        match ai.understand(name, &ex.text, &ex.page_images, use_vision) {
+            Ok(g) => guess = g,
+            Err(e) => set(s, |p| p.last_error = Some(e.to_string())),
+        }
+    }
+    if !explicit && !guess.is_document {
+        let why = if guess.source == "ai" { "the AI says this is not a document" } else { "no document words found" };
+        store(v, id, &hash, &ex, score, &guess, "not_doc", Some(why))?;
+        return Ok(());
+    }
+    store(v, id, &hash, &ex, score, &guess, "pending", None)?;
+    let auto = setting_bool(v, "auto_import", false) && guess.source == "ai" && guess.confidence >= 0.85;
+    if explicit || auto {
+        let doc = crate::change::apply(v, &crate::change::Actor::System, crate::change::Change::ImportCandidate { id: id.into() })?;
+        if let (Some(doc_id), Some((ai, _))) = (doc["doc_id"].as_str(), ai) {
+            embed_doc(v, ai, doc_id)?;
+        }
+        (s.notify)(Event::Changed { what: "documents" });
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn store(v: &Vault, id: &str, hash: &str, ex: &crate::extract::Extracted, score: f32, g: &Guess, state: &str, reason: Option<&str>) -> Result<()> {
+    // Thumbnails of non-documents are not kept: there is no reason to store private photos.
+    let thumb = if state == "pending" { ex.thumb.as_deref().map(|t| v.blobs.put(t)).transpose()? } else { None };
+    let text = if state == "pending" { ex.text.as_str() } else { "" };
+    v.conn()?.execute(
+        "UPDATE candidates SET state = ?2, hash = ?3, score = ?4, text = ?5, guess_json = ?6, thumb = ?7, reason = ?8, pages = ?9 WHERE id = ?1",
+        params![id, state, hash, f64::from(score).max(g.confidence), text, serde_json::to_string(g)?, thumb, reason, ex.pages],
+    )?;
+    Ok(())
+}
+
+/// Documents added while the AI was off get understood later.
+fn ai_one_document(s: &Shared, ai: Option<(&Ai, bool)>) -> Result<bool> {
+    let Some((ai, vision)) = ai else { return Ok(false) };
+    let v = &s.vault;
+    let row: Option<(String, String, String)> = v.conn()?.query_row("SELECT id, file_name, ext FROM documents WHERE ai_state = 'pending' LIMIT 1", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?;
+    let Some((id, name, ext)) = row else { return Ok(false) };
+    set(s, |p| {
+        p.phase = "understanding".into();
+        p.current = Some(name.clone());
+    });
+    let (blob, _, _, _) = crate::docs::blob_names(v, &id)?;
+    let bytes = v.blobs.get(&blob)?;
+    let detail = crate::docs::get(v, &id)?;
+    let ex = crate::extract::extract(&bytes, &ext).ok();
+    let from_image = ex.as_ref().is_some_and(|e| e.method == "ocr");
+    let images = ex.map(|e| e.page_images).unwrap_or_default();
+    match ai.understand(&name, &detail.text, &images, vision && Ai::needs_vision(&detail.text, from_image)) {
+        Ok(g) => {
+            crate::docs::apply_guess(v, &id, &g, None)?;
+            embed_doc(v, ai, &id)?;
+        }
+        Err(e) => {
+            crate::docs::set_ai_state(v, &id, "failed")?;
+            set(s, |p| p.last_error = Some(e.to_string()));
+        }
+    }
+    (s.notify)(Event::Changed { what: "documents" });
+    Ok(true)
+}
+
+fn embed_one(s: &Shared, ai: Option<(&Ai, bool)>) -> Result<bool> {
+    let Some((ai, _)) = ai else { return Ok(false) };
+    let id: Option<String> = s.vault.conn()?.query_row("SELECT id FROM documents WHERE embedding IS NULL AND ai_state <> 'pending' LIMIT 1", [], |r| r.get(0)).optional()?;
+    let Some(id) = id else { return Ok(false) };
+    set(s, |p| p.phase = "indexing".into());
+    if embed_doc(&s.vault, ai, &id).is_err() {
+        // Mark with an empty vector so a missing embed model does not loop forever.
+        crate::docs::set_embedding(&s.vault, &id, &[])?;
+    }
+    Ok(true)
+}
+
+pub fn embed_doc(v: &Vault, ai: &Ai, id: &str) -> Result<()> {
+    let d = crate::docs::get(v, id)?;
+    let label = crate::doctypes::get(&d.doc.doc_type).map(|t| t.label).unwrap_or("Document");
+    let country = d.doc.country.as_deref().and_then(crate::countries::name).unwrap_or("");
+    let fields: Vec<String> = d.fields.iter().map(|(k, v)| format!("{k}: {v}")).collect();
+    let text = format!(
+        "{}. {label}. {country}. {} {}. Tags: {}. {} {}\n{}",
+        d.doc.title,
+        d.doc.holder.as_deref().unwrap_or(""),
+        d.doc.issuer.as_deref().unwrap_or(""),
+        d.doc.tags.join(", "),
+        d.summary,
+        fields.join("; "),
+        d.text.chars().take(1500).collect::<String>()
+    );
+    let vec = ai.embed(&text, false)?;
+    crate::docs::set_embedding(v, id, &vec)
+}

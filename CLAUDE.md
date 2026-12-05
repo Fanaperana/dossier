@@ -1,0 +1,20 @@
+# Dossier: rules for agents
+
+Encrypted, local-first vault for personal documents. Brief: `docs/BRIEF.md`. Risk tier: critical (keys, IDs).
+
+## Layout
+
+- `crates/core`: all logic. Every change goes through `change::apply` (audit log). Reads are plain functions.
+- `crates/mcp`: delegated access over MCP (axum, 127.0.0.1). Out-of-scope documents must look like they do not exist.
+- `src-tauri`: thin shell. Commands, `dossier://` protocol (decrypted bytes from memory only), auto-lock, MCP host.
+- `src`: React 19 + Tailwind 4 in the SparseCore Runbook look (dense, Notion-like, Lucide, Inter + Space Mono).
+
+## Rules
+
+- pnpm only. Builds need Strawberry Perl first on PATH: `export PATH="/c/Strawberry/perl/bin:$PATH"` (vendored OpenSSL for SQLCipher).
+- Never write document plaintext to disk outside an export the user starts. No plaintext in logs, errors or the audit log.
+- The AI talks to loopback Ollama only (`ai::is_loopback`). Never add a cloud model path.
+- Never move, rename or delete a user's original files.
+- New change kinds: add to `Change`, give them an audit name, and add a test.
+- Gate before commit: `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, `pnpm typecheck`.
+- Measure AI changes with `node scripts/fixtures/make.mjs` then `cargo run -p dossier-core --example sweep_bench -- tmp/fixtures`. Fixtures are fake people only.

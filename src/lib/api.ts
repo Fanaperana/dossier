@@ -1,0 +1,357 @@
+import { invoke } from '@tauri-apps/api/core';
+
+/* Types mirror crates/core/src/model.rs and friends. Dates are ISO YYYY-MM-DD. */
+
+export type Status = 'valid' | 'expiring' | 'expired' | 'no_expiry';
+
+export interface DocSummary {
+  id: string;
+  title: string;
+  doc_type: string;
+  country: string | null;
+  holder: string | null;
+  doc_number: string | null;
+  issuer: string | null;
+  issue_date: string | null;
+  expiry_date: string | null;
+  status: Status;
+  tags: string[];
+  file_name: string;
+  ext: string;
+  mime: string;
+  size: number;
+  pages: number;
+  has_thumb: boolean;
+  ai_state: 'pending' | 'done' | 'failed' | string;
+  starred: boolean;
+  source_path: string | null;
+  added_at: string;
+  updated_at: string;
+}
+
+export interface DocDetail extends DocSummary {
+  notes: string;
+  summary: string;
+  fields: Record<string, string>;
+  text: string;
+  ai_confidence: number | null;
+}
+
+export interface DocPatch {
+  title?: string;
+  doc_type?: string;
+  country?: string;
+  holder?: string;
+  doc_number?: string;
+  issuer?: string;
+  issue_date?: string;
+  expiry_date?: string;
+  notes?: string;
+  summary?: string;
+  fields?: Record<string, string>;
+  starred?: boolean;
+}
+
+export interface DocFilter {
+  query?: string;
+  doc_type?: string;
+  country?: string;
+  tag?: string;
+  status?: Status;
+  starred?: boolean;
+}
+
+export interface Facet {
+  key: string;
+  count: number;
+}
+
+export interface Facets {
+  total: number;
+  types: Facet[];
+  countries: Facet[];
+  tags: Facet[];
+  expired: number;
+  expiring: number;
+  starred: number;
+  inbox: number;
+}
+
+export interface Guess {
+  is_document: boolean;
+  doc_type: string;
+  title: string;
+  country: string | null;
+  holder: string | null;
+  doc_number: string | null;
+  issuer: string | null;
+  issue_date: string | null;
+  expiry_date: string | null;
+  tags: string[];
+  summary: string;
+  fields: Record<string, string>;
+  confidence: number;
+  source: 'ai' | 'keywords' | string;
+}
+
+export type CandidateState = 'queued' | 'pending' | 'imported' | 'ignored' | 'not_doc' | 'duplicate' | 'error';
+
+export interface Candidate {
+  id: string;
+  path: string;
+  file_name: string;
+  ext: string;
+  size: number;
+  mtime: number;
+  state: CandidateState;
+  score: number;
+  guess: Guess | null;
+  has_thumb: boolean;
+  reason: string | null;
+  found_at: string;
+  duplicate_of: string | null;
+  excerpt: string;
+}
+
+export type InboxCounts = Record<Exclude<CandidateState, never>, number>;
+
+export interface Source {
+  path: string;
+  enabled: boolean;
+  last_scan: string | null;
+  found: number;
+  exists: boolean;
+}
+
+export interface Suggestion {
+  path: string;
+  label: string;
+  kind: 'folder' | 'cloud' | 'drive';
+}
+
+export interface Progress {
+  phase: 'idle' | 'sweeping' | 'reading' | 'understanding' | 'indexing' | 'paused';
+  queued: number;
+  done: number;
+  current: string | null;
+  swept_files: number;
+  last_error: string | null;
+  ai_ready: boolean;
+}
+
+export interface PackItem {
+  id: string;
+  label: string;
+  types: string[];
+  proves: string | null;
+  tags_any: string[];
+  country: string | null;
+  min_valid_days: number | null;
+  max_age_days: number | null;
+  optional: boolean;
+  note: string;
+}
+
+export interface Pack {
+  id: string;
+  name: string;
+  description: string;
+  items: PackItem[];
+  builtin: boolean;
+  updated_at: string;
+}
+
+export interface ItemCheck {
+  item: PackItem;
+  state: 'ok' | 'missing' | 'expired' | 'too_old' | 'expires_soon';
+  problem: string | null;
+  chosen: DocSummary | null;
+  picked_by_user: boolean;
+  options: DocSummary[];
+}
+
+export interface PackCheck {
+  pack: Pack;
+  items: ItemCheck[];
+  ready: boolean;
+  have: number;
+  need: number;
+}
+
+export interface ExportReport {
+  path: string;
+  files: number;
+  pages: number;
+  skipped: string[];
+  millis: number;
+}
+
+export interface Scope {
+  tags_any: string[];
+  types_any: string[];
+  read_files: boolean;
+  write: boolean;
+}
+
+export interface TokenInfo {
+  id: string;
+  name: string;
+  scope: Scope;
+  created_at: string;
+  expires_at: string | null;
+  last_used: string | null;
+  revoked: boolean;
+}
+
+export interface McpInfo {
+  enabled: boolean;
+  port: number;
+  url: string;
+  error: string | null;
+}
+
+export interface DocType {
+  id: string;
+  label: string;
+  group: string;
+  icon: string;
+  expires: boolean;
+  proves: string[];
+}
+
+export interface Country {
+  code: string;
+  alpha3: string;
+  name: string;
+}
+
+export interface Meta {
+  doc_types: DocType[];
+  countries: Country[];
+  ocr_languages: string[];
+}
+
+export interface AiConfig {
+  enabled: boolean;
+  url: string;
+  text_model: string;
+  vision_model: string;
+  embed_model: string;
+}
+
+export interface AiStatus {
+  reachable: boolean;
+  models: string[];
+  text_ready: boolean;
+  vision_ready: boolean;
+  embed_ready: boolean;
+  error: string | null;
+}
+
+export interface AppSettings {
+  auto_lock_minutes: number;
+  mcp_enabled: boolean;
+  mcp_port: number;
+}
+
+export interface Settings {
+  ai: AiConfig;
+  auto_import: boolean;
+  app: AppSettings;
+}
+
+export interface VaultInfo {
+  id: string;
+  name: string;
+  dir: string;
+  created_at: string;
+  documents: number;
+  disk_bytes: number;
+}
+
+export interface Workspace {
+  path: string;
+  name: string;
+  last_opened: string | null;
+  exists: boolean;
+}
+
+export interface AuditEntry {
+  id: number;
+  at: string;
+  actor: string;
+  action: string;
+  target: string | null;
+  detail: string | null;
+}
+
+/** Every change goes through one command; the core writes the audit log. */
+export type Change =
+  | { op: 'update_doc'; id: string; patch: DocPatch }
+  | { op: 'set_tags'; id: string; tags: string[] }
+  | { op: 'add_tags'; id: string; tags: string[] }
+  | { op: 'delete_doc'; id: string }
+  | { op: 'rename_tag'; from: string; to: string }
+  | { op: 'set_tag_color'; name: string; color: string | null }
+  | { op: 'delete_tag'; name: string }
+  | { op: 'import_candidate'; id: string }
+  | { op: 'ignore_candidate'; id: string }
+  | { op: 'restore_candidate'; id: string }
+  | { op: 'add_source'; path: string }
+  | { op: 'remove_source'; path: string }
+  | { op: 'save_pack'; pack: Pack }
+  | { op: 'delete_pack'; id: string }
+  | { op: 'pick_for_pack'; pack_id: string; item: string; doc_id: string | null }
+  | { op: 'create_token'; name: string; scope: Scope; expires_at: string | null }
+  | { op: 'revoke_token'; id: string }
+  | { op: 'set_setting'; key: string; value: string };
+
+export const api = {
+  lockState: () => invoke<{ unlocked: boolean; info: VaultInfo | null }>('lock_state'),
+  workspaces: () => invoke<Workspace[]>('workspaces_list'),
+  workspaceAdd: (path: string) => invoke<Workspace>('workspace_add', { path }),
+  workspaceForget: (path: string) => invoke<void>('workspace_forget', { path }),
+  defaultVaultDir: (name: string) => invoke<string>('default_vault_dir', { name }),
+  create: (path: string, name: string, passphrase: string) => invoke<{ info: VaultInfo; recovery_key: string }>('vault_create', { path, name, passphrase }),
+  unlock: (path: string, secret: string, recovery: boolean) => invoke<VaultInfo>('vault_unlock', { path, secret, recovery }),
+  lock: () => invoke<void>('vault_lock'),
+  changePassphrase: (current: string, next: string) => invoke<void>('vault_change_passphrase', { current, new: next }),
+
+  docs: (filter: DocFilter) => invoke<DocSummary[]>('docs_list', { filter }),
+  doc: (id: string) => invoke<DocDetail>('doc_get', { id }),
+  facets: () => invoke<Facets>('facets'),
+  apply: (change: Change) => invoke<Record<string, unknown>>('apply', { change }),
+  reanalyze: (id: string) => invoke<void>('doc_reanalyze', { id }),
+  saveOriginal: (id: string, path: string) => invoke<void>('doc_save_original', { id, path }),
+  audit: (limit = 200) => invoke<AuditEntry[]>('audit_list', { limit }),
+
+  inbox: (state: CandidateState) => invoke<Candidate[]>('inbox_list', { state }),
+  inboxCounts: () => invoke<InboxCounts>('inbox_counts'),
+  inboxGet: (id: string) => invoke<{ candidate: Candidate; text: string }>('inbox_get', { id }),
+  inboxBulk: (ids: string[], action: 'import' | 'ignore' | 'restore') => invoke<{ ok: number; errors: string[] }>('inbox_bulk', { ids, action }),
+  addFiles: (paths: string[]) => invoke<number>('add_files', { paths }),
+  sources: () => invoke<Source[]>('sources_list'),
+  suggestSources: () => invoke<Suggestion[]>('suggest_sources'),
+  sweep: () => invoke<void>('sweep_now'),
+  progress: () => invoke<Progress | null>('jobs_progress'),
+  pause: (paused: boolean) => invoke<void>('jobs_pause', { paused }),
+
+  packs: () => invoke<Pack[]>('packs_list'),
+  packCheck: (id: string) => invoke<PackCheck>('pack_check', { id }),
+  packExport: (id: string, path: string, format: 'pdf' | 'zip') => invoke<ExportReport>('pack_export', { id, path, format }),
+  docsExport: (ids: string[], path: string, format: 'pdf' | 'zip') => invoke<ExportReport>('docs_export', { ids, path, format }),
+
+  tokens: () => invoke<TokenInfo[]>('tokens_list'),
+  mcpInfo: () => invoke<McpInfo>('mcp_info'),
+
+  meta: () => invoke<Meta>('meta'),
+  settings: () => invoke<Settings>('settings_get'),
+  setAi: (ai: AiConfig) => invoke<void>('settings_set_ai', { ai }),
+  setApp: (settings: AppSettings) => invoke<void>('settings_set_app', { settings }),
+  aiStatus: () => invoke<AiStatus>('ai_status'),
+  touch: () => invoke<void>('touch'),
+};
+
+/** Decrypted bytes come from the custom protocol, straight from memory. */
+export const fileUrl = (id: string, what: 'file' | 'thumb' | 'view') => `http://dossier.localhost/doc/${encodeURIComponent(id)}/${what}`;
+export const candUrl = (id: string, what: 'thumb' | 'file') => `http://dossier.localhost/cand/${encodeURIComponent(id)}/${what}`;

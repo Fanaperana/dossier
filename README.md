@@ -1,0 +1,128 @@
+# Dossier
+
+An encrypted vault for your personal documents, with a local AI that finds and files them.
+
+Passports, ID cards, driver's licences, tax forms, bank statements, bills, certificates: from any country, as photos, scans, PDFs or Office files, spread over your drives. Dossier sweeps your folders, reads each file with Windows OCR and a local AI model, and fills in the type, country, holder, number, dates and tags. You add what you want to keep to an encrypted vault. Then you find any document in seconds, see what is about to expire, and export a ready set of files when a form asks for them.
+
+For one person (or a family) who is tired of searching for the same documents again and again. Everything stays on your PC: no account, no cloud.
+
+![Documents with a Thai ID card open](docs/screenshot.png)
+
+| Home | A pack for a visa application |
+| --- | --- |
+| ![Home](docs/screenshot-home.png) | ![Visa pack](docs/screenshot-packs.png) |
+
+## What it does
+
+- **Sweep**: pick folders or whole drives. Dossier finds photos (JPG, PNG, HEIC, TIFF, WebP), PDFs and Office files (DOCX, XLSX). It skips system, program, code, game and cache folders, icons and huge files. A second sweep reads only new or changed files. Your files are never moved, renamed or changed.
+- **Read**: the PDF text layer first, Windows OCR for photos and scans, and a local vision model for scripts that OCR misses (Thai, for example). Thai Buddhist-era dates (2570) become Gregorian (2027).
+- **Understand**: a local model in [Ollama](https://ollama.com) names each file and fills in its facts and tags. Photos with no text are skipped without AI. Exact duplicates are found by hash.
+- **Inbox**: found files wait for a yes or no. Press `A` to add, `I` to ignore. Optional: add the files the AI is at least 85% sure about by themselves.
+- **Find**: keyword search (SQLite FTS5), search by meaning (local embeddings), and intent: "proof of address" lists bills, bank statements and other address proofs, newest first. Filter by type, country, tag and status (valid, expiring within 90 days, expired). `Ctrl K` searches from anywhere.
+- **Packs**: checklists for forms (visa, rental, bank KYC, US tax, Thai visa extension, licence renewal, or your own). Dossier picks the best document for each line (still valid, new enough) and exports one merged PDF or a zip with clear names.
+- **Delegation**: an MCP server on `127.0.0.1` lets an AI agent (for example Claude) use part of the vault. Each token has a scope: some tags or types, facts only or full files, read-only or edit, and an end date. Documents outside the scope do not exist for the agent. Every call is in the audit log.
+- **Workspaces**: several vaults (Personal, Family, Business), each with its own passphrase.
+
+## Security
+
+- One random 256-bit data key per vault. It is stored twice, wrapped with keys derived (Argon2id, 64 MiB, 3 passes) from your passphrase and from a recovery key that is shown once.
+- Files and thumbnails: XChaCha20-Poly1305, one blob per file, named by a keyed hash. The index (facts, text, tags, audit log): SQLCipher.
+- Decrypted bytes go to the window from memory through a custom protocol. Plaintext is written to disk only when you export or save a copy to a place you choose.
+- The vault locks itself after 15 idle minutes (you can change this). A locked vault shows and serves nothing, MCP included.
+- The AI address must be on this PC (`127.0.0.1` or `localhost`); other addresses are refused.
+- Measured on the test vault below: 23 files on disk, 0 hits for names and numbers from the documents.
+
+## Requirements
+
+- Windows 10 or 11 (OCR, image decoding and PDF rendering use built-in Windows APIs).
+- For the AI (optional but recommended): [Ollama](https://ollama.com) and about 12 GB of disk for the models. A GPU with 8 GB or more is recommended.
+
+  ```
+  ollama pull qwen3-vl:8b-instruct
+  ollama pull qwen3:8b
+  ollama pull nomic-embed-text
+  ```
+
+  Use the `-instruct` vision model. The plain `qwen3-vl:8b` tag is a thinking model: it ignores `think: false` and spends hundreds of tokens before it answers.
+- To build: Rust (stable, 2024 edition), Node 22, pnpm, the Visual Studio C++ build tools, and Strawberry Perl (for the vendored OpenSSL of SQLCipher).
+- Optional: more OCR languages in Windows Settings → Time & language → Language (for example Thai).
+
+## Install and run
+
+```
+git clone <this repository> dossier
+cd dossier
+pnpm install
+export PATH="/c/Strawberry/perl/bin:$PATH"   # Git Bash; in PowerShell: $env:PATH = "C:\Strawberry\perl\bin;$env:PATH"
+pnpm tauri dev
+```
+
+The first build compiles OpenSSL and takes about 10 to 15 minutes. Later builds take about 30 s.
+
+Installer: `pnpm tauri build` writes an NSIS installer to `target/release/bundle/nsis/`.
+
+## How it works
+
+```
+sources ─▶ sweep (paths, sizes) ─▶ queue ─▶ read (text layer / Windows OCR) ─▶ local AI (vision or text model)
+                                                                                     │
+          vault (encrypted blobs + SQLCipher index) ◀─ Inbox: you add or ignore ◀──────┘
+                  │
+                  ├─▶ search: FTS5 + embeddings + intent, merged by reciprocal rank fusion
+                  ├─▶ packs: checklist rules → merged PDF or zip
+                  └─▶ MCP server: scoped tokens, audit log
+```
+
+- Rust holds all the logic. Every change goes through one function, `change::apply`, which also writes the audit log. The UI and the MCP server use the same change types.
+- One background worker reads one file at a time (the GPU is the limit). The vision model gets one 1024 px page image; files with a clean Latin text layer go to the faster text model.
+
+## Project layout
+
+```
+crates/core/        vault, crypto, index, sweep, extraction, AI, search, packs, export, tokens
+  src/winrt.rs      Windows OCR, image decoding, PDF rendering
+  examples/         sweep_bench (accuracy), understand_one (one file), pdf_peek (render an export)
+crates/mcp/         MCP server (axum) for delegated access, with tests
+src-tauri/          Tauri v2 shell: commands, dossier:// protocol, auto-lock, MCP host
+src/                React 19 + Tailwind 4 UI (SparseCore Runbook look)
+scripts/fixtures/   generator for FAKE test documents (truth.json)
+docs/BRIEF.md       goal, limits and "done when"
+```
+
+## Tests and measurements
+
+```
+cargo test --workspace                                   # 28 core + 3 MCP tests
+cargo clippy --workspace --all-targets -- -D warnings
+pnpm typecheck
+node scripts/fixtures/make.mjs                           # 13 fake files: IDs (US, Thai), licence, W-2, bills,
+cargo run -p dossier-core --example sweep_bench -- tmp/fixtures   # scan-only PDF, DOCX, duplicate, junk
+```
+
+Results on 2026-12-04 (RTX 3060 12 GB, `qwen3-vl:8b-instruct` + `qwen3:8b`):
+
+| Measure | Result |
+| --- | --- |
+| Type, country and expiry all right | 10 of 10 documents |
+| Junk photos skipped / duplicate found | 2 of 2 / yes |
+| Time per file (sweep, OCR, AI, model load included) | 7.1 s |
+| Search "proof of address" | newest utility bill first |
+| Visa pack to one PDF (4 documents, 5 pages) | 37 ms |
+| Unlock | about 0.1 s |
+| MCP token limited to tax forms | sees 1 of 10 documents; the passport id answers "no document" |
+
+The test documents are clean renders, so real phone photos (blur, glare, folds) will score lower. Measure on your own files before you rely on the AI facts: every value can be corrected in the app.
+
+## Known limits
+
+- Windows only for now (OCR, image and PDF rendering). The core compiles elsewhere but cannot read images there.
+- Password-protected PDFs are not read and not merged into exports.
+- In a merged PDF export, Office files become plain text pages in Helvetica; characters outside Latin-1 (Thai, for example) show as `?`. The zip export keeps the original files.
+- HEIC photos need the Windows HEIF extension.
+- The AI can be wrong (for example the holder of a Thai house registration). Values you type are never overwritten by a new AI run.
+- No sync between PCs yet. Put the vault folder in a synced folder for an off-site encrypted copy, and use it on one PC at a time.
+- There is no phone app yet.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

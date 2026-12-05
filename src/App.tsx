@@ -1,0 +1,115 @@
+import { listen } from '@tauri-apps/api/event';
+import { getCurrentWebview } from '@tauri-apps/api/webview';
+import { FileUp, LoaderCircle } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { CommandPalette } from './components/command-palette';
+import { Sidebar } from './components/sidebar';
+import { api, type Meta, type VaultInfo } from './lib/api';
+import { AppProvider, useApp } from './lib/store';
+import { useToast } from './lib/toast';
+import { message, plural } from './lib/utils';
+import { DelegationPage } from './pages/delegation';
+import { DocumentsPage } from './pages/documents';
+import { HomePage } from './pages/home';
+import { InboxPage } from './pages/inbox';
+import { LockScreen } from './pages/lock';
+import { PacksPage } from './pages/packs';
+import { ActivityPage, SettingsPage } from './pages/settings';
+import { SourcesPage } from './pages/sources';
+
+function Main() {
+  const { route } = useApp();
+  switch (route.name) {
+    case 'home':
+      return <HomePage />;
+    case 'docs':
+      return <DocumentsPage filter={route.filter} title={route.title} initialPeek={route.peek} />;
+    case 'inbox':
+      return <InboxPage />;
+    case 'sources':
+      return <SourcesPage />;
+    case 'packs':
+      return <PacksPage initial={route.id} />;
+    case 'delegation':
+      return <DelegationPage />;
+    case 'settings':
+      return <SettingsPage />;
+    case 'activity':
+      return <ActivityPage />;
+  }
+}
+
+/** Drop files anywhere to add them to the vault. */
+function DropZone() {
+  const toast = useToast();
+  const { go } = useApp();
+  const [over, setOver] = useState(false);
+  useEffect(() => {
+    const off = getCurrentWebview().onDragDropEvent(async (e) => {
+      if (e.payload.type === 'enter' || e.payload.type === 'over') setOver(true);
+      else if (e.payload.type === 'leave') setOver(false);
+      else if (e.payload.type === 'drop') {
+        setOver(false);
+        try {
+          const n = await api.addFiles(e.payload.paths);
+          toast(`${plural(n, 'file')} added. They appear in the vault as soon as they are read.`);
+          go({ name: 'inbox' });
+        } catch (err) {
+          toast(message(err), 'error');
+        }
+      }
+    });
+    return () => void off.then((f) => f());
+  }, [toast, go]);
+  if (!over) return null;
+  return (
+    <div className="pointer-events-none fixed inset-0 z-[70] flex items-center justify-center bg-signal/10 backdrop-blur-[1px]">
+      <div className="flex items-center gap-3 rounded-xl border-2 border-dashed border-signal bg-card px-6 py-4 text-[14px] font-medium shadow-xl">
+        <FileUp className="size-5 text-signal" /> Drop to add to the vault (encrypted)
+      </div>
+    </div>
+  );
+}
+
+function Unlocked() {
+  const [palette, setPalette] = useState(false);
+  return (
+    <div className="flex h-full">
+      <Sidebar onSearch={() => setPalette(true)} />
+      <main className="min-w-0 flex-1">
+        <Main />
+      </main>
+      <CommandPalette open={palette} setOpen={setPalette} />
+      <DropZone />
+    </div>
+  );
+}
+
+export function App() {
+  const [state, setState] = useState<{ info: VaultInfo | null; meta: Meta | null; ready: boolean }>({ info: null, meta: null, ready: false });
+
+  useEffect(() => {
+    void Promise.all([api.lockState(), api.meta()]).then(([l, meta]) => setState({ info: l.info, meta, ready: true }));
+    const off = listen('locked', () => setState((s) => ({ ...s, info: null })));
+    return () => void off.then((f) => f());
+  }, []);
+
+  const lock = useCallback(() => {
+    void api.lock();
+    setState((s) => ({ ...s, info: null }));
+  }, []);
+
+  if (!state.ready || !state.meta) {
+    return (
+      <div className="flex h-full items-center justify-center">
+        <LoaderCircle className="size-5 animate-spin text-faint" />
+      </div>
+    );
+  }
+  if (!state.info) return <LockScreen onUnlocked={(info) => setState((s) => ({ ...s, info }))} />;
+  return (
+    <AppProvider key={state.info.id} info={state.info} meta={state.meta} onLock={lock}>
+      <Unlocked />
+    </AppProvider>
+  );
+}
