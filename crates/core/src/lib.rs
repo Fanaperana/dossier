@@ -25,6 +25,7 @@ pub mod lease;
 pub mod model;
 pub mod packs;
 pub mod pages;
+pub mod rotate;
 pub mod scan;
 pub mod search;
 pub mod tokens;

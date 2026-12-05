@@ -11,12 +11,17 @@ use crate::crypto::{KdfParams, Key};
 use crate::error::{Error, Result};
 use crate::keyfile::KeyFile;
 
+/// The context of the index (SQLCipher) key, derived from the data key.
+pub(crate) const DB_KEY_CONTEXT: &str = "dossier 2026 index database";
+
 pub struct Vault {
     dir: PathBuf,
     keyfile: Mutex<KeyFile>,
     dek: Key,
     conn: Mutex<Connection>,
     pub blobs: BlobStore,
+    /// Found when the vault opened (a restore that could not be checked), shown with `info`.
+    open_warnings: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -54,12 +59,14 @@ impl Vault {
     }
 
     pub fn unlock(dir: &Path, passphrase: &str) -> Result<Vault> {
+        crate::rotate::recover(dir)?;
         let kf = KeyFile::load(dir)?;
         let dek = kf.unlock(passphrase)?;
         Self::open_with_dek(dir, kf, dek)
     }
 
     pub fn unlock_with_recovery(dir: &Path, recovery_key: &str) -> Result<Vault> {
+        crate::rotate::recover(dir)?;
         let kf = KeyFile::load(dir)?;
         let dek = kf.unlock_with_recovery(recovery_key)?;
         Self::open_with_dek(dir, kf, dek)
@@ -69,6 +76,8 @@ impl Vault {
     /// holds a fresh in-use lease (unless `force`), before the index is opened. The caller takes
     /// the lease with [`crate::lease::Guard::acquire`] once the session is live.
     pub fn unlock_checked(dir: &Path, secret: &str, recovery: bool, force: bool) -> Result<Vault> {
+        // Finish or undo a data-key rotation that was cut off (`rotate.rs`).
+        crate::rotate::recover(dir)?;
         let kf = KeyFile::load(dir)?;
         let dek = if recovery { kf.unlock_with_recovery(secret)? } else { kf.unlock(secret)? };
         crate::lease::check(dir, force)?;
@@ -76,14 +85,21 @@ impl Vault {
     }
 
     fn open_with_dek(dir: &Path, keyfile: KeyFile, dek: Key) -> Result<Vault> {
-        let conn = crate::db::open(dir, &dek.derive("dossier 2026 index database"))?;
+        // First unlock after a restore: the backup's file list must carry this key's MAC.
+        let open_warnings = crate::backup::check_restored(dir, &dek)?.into_iter().collect();
+        let conn = crate::db::open(dir, &dek.derive(DB_KEY_CONTEXT))?;
         let blobs = BlobStore::new(dir, &dek);
-        Ok(Vault { dir: dir.to_path_buf(), keyfile: Mutex::new(keyfile), dek, conn: Mutex::new(conn), blobs })
+        Ok(Vault { dir: dir.to_path_buf(), keyfile: Mutex::new(keyfile), dek, conn: Mutex::new(conn), blobs, open_warnings })
     }
 
+    /// Set a new passphrase. `current` is the passphrase or the recovery key (after a recovery
+    /// unlock the user does not know the passphrase). The data key stays the same: an old copy
+    /// of `vault.json` still opens with the old passphrase; `rotate` replaces the key itself.
     pub fn change_passphrase(&self, current: &str, new: &str) -> Result<()> {
         let mut kf = self.keyfile.lock().map_err(|_| Error::Locked)?;
-        kf.unlock(current)?;
+        if crate::rotate::unwrap_either(&kf, current)?.0 != self.dek.0 {
+            return Err(Error::BadKey);
+        }
         kf.set_passphrase(&self.dek, new, KdfParams::new_default())?;
         kf.save(&self.dir)?;
         drop(kf);
@@ -111,6 +127,11 @@ impl Vault {
         self.dek.derive("dossier 2026 delegation tokens")
     }
 
+    /// A key for the backup manifest's MAC, bound to this vault's data key.
+    pub(crate) fn manifest_key(&self) -> Key {
+        manifest_key(&self.dek)
+    }
+
     /// Encrypted files and thumbnails plus the index (with its write-ahead log), as the vault card says.
     fn disk_usage(&self) -> u64 {
         let db = crate::db::FILE_NAME;
@@ -121,7 +142,62 @@ impl Vault {
     pub fn info(&self) -> Result<VaultInfo> {
         let kf = self.keyfile.lock().map_err(|_| Error::Locked)?.clone();
         let documents = self.conn()?.query_row("SELECT count(*) FROM documents", [], |r| r.get(0))?;
-        Ok(VaultInfo { id: kf.id, name: kf.name, dir: self.dir.display().to_string(), created_at: kf.created_at, documents, disk_bytes: self.disk_usage(), warnings: crate::lease::conflict_warning(&self.dir).into_iter().collect() })
+        Ok(VaultInfo { id: kf.id, name: kf.name, dir: self.dir.display().to_string(), created_at: kf.created_at, documents, disk_bytes: self.disk_usage(), warnings: self.open_warnings.iter().cloned().chain(crate::lease::conflict_warning(&self.dir)).collect() })
+    }
+}
+
+pub(crate) fn manifest_key(dek: &Key) -> Key {
+    dek.derive("dossier 2026 backup manifest")
+}
+
+/// Refuse a path inside a system folder (Windows, Program Files, ProgramData, the Startup
+/// folders). A file Dossier writes there could run at sign-in or replace a system file; a
+/// folder there is no place for personal documents. Defense in depth: paths come from dialogs.
+pub fn check_user_path(path: &Path) -> Result<()> {
+    if is_system_path(path, &system_dirs()) {
+        return Err(Error::Denied(format!("{} is a system folder; choose a folder of your own", path.display())));
+    }
+    Ok(())
+}
+
+fn system_dirs() -> Vec<PathBuf> {
+    let env = |k: &str| std::env::var_os(k).map(PathBuf::from);
+    let mut out: Vec<PathBuf> = ["SystemRoot", "windir", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "ProgramData"].iter().filter_map(|k| env(k)).collect();
+    if let Some(a) = env("APPDATA") {
+        out.push(a.join(r"Microsoft\Windows\Start Menu\Programs\Startup"));
+    }
+    if let Some(p) = env("ProgramData") {
+        out.push(p.join(r"Microsoft\Windows\Start Menu\Programs\StartUp"));
+    }
+    if !cfg!(windows) {
+        out.extend(["/etc", "/bin", "/sbin", "/usr", "/boot", "/System", "/Library"].map(PathBuf::from));
+    }
+    out
+}
+
+/// Is `path` (resolved through `..` and links as far as it exists) inside one of `dirs`?
+fn is_system_path(path: &Path, dirs: &[PathBuf]) -> bool {
+    let resolved = resolve(path);
+    let norm = |p: &Path| p.to_string_lossy().replace('/', "\\").trim_start_matches(r"\\?\").trim_end_matches('\\').to_lowercase();
+    let p = norm(&resolved);
+    dirs.iter().map(|d| norm(&resolve(d))).filter(|d| !d.is_empty()).any(|d| p == d || p.starts_with(&format!("{d}\\")))
+}
+
+/// The canonical form of the longest existing ancestor, with the rest appended.
+fn resolve(path: &Path) -> PathBuf {
+    let mut rest = Vec::new();
+    let mut cur = path.to_path_buf();
+    loop {
+        if let Ok(c) = cur.canonicalize() {
+            return rest.iter().rev().fold(c, |p, part| p.join(part));
+        }
+        match (cur.file_name().map(|f| f.to_os_string()), cur.parent()) {
+            (Some(name), Some(parent)) => {
+                rest.push(name);
+                cur = parent.to_path_buf();
+            }
+            _ => return path.to_path_buf(),
+        }
     }
 }
 
@@ -156,6 +232,49 @@ mod tests {
         assert!(v.info().unwrap().warnings.is_empty());
         std::fs::write(dir.path().join("index-DESKTOP-AB12.db"), b"x").unwrap();
         assert!(v.info().unwrap().warnings[0].contains("index-DESKTOP-AB12.db"));
+    }
+
+    /// After a recovery-key unlock the user does not know the passphrase: the recovery key
+    /// counts as "current" for setting a new one. A wrong secret is still refused.
+    #[test]
+    fn recovery_key_can_set_a_new_passphrase() {
+        let dir = tempfile::tempdir().unwrap();
+        let (v, rk) = Vault::create_with(dir.path(), "Personal", "forgotten passphrase", KdfParams::new_fast(), KdfParams::new_fast()).unwrap();
+        drop(v);
+        let v = Vault::unlock_with_recovery(dir.path(), &rk).unwrap();
+        assert!(v.change_passphrase("not the key", "brand new passphrase").is_err());
+        v.change_passphrase(&rk.to_lowercase(), "brand new passphrase").expect("the recovery key counts as current");
+        drop(v);
+        assert!(Vault::unlock(dir.path(), "brand new passphrase").is_ok());
+        assert!(Vault::unlock(dir.path(), "forgotten passphrase").is_err());
+        assert!(Vault::unlock_with_recovery(dir.path(), &rk).is_ok(), "the recovery key still works");
+    }
+
+    #[test]
+    fn system_folders_are_refused() {
+        let d = tempfile::tempdir().unwrap();
+        let sys = d.path().join("Windows");
+        std::fs::create_dir_all(sys.join("System32")).unwrap();
+        let dirs = vec![sys.clone()];
+        assert!(is_system_path(&sys, &dirs));
+        assert!(is_system_path(&sys.join("System32").join("new.dll"), &dirs), "a file that does not exist yet");
+        assert!(is_system_path(&d.path().join("x").join("..").join("Windows").join("a.txt"), &dirs), "through ..");
+        assert!(!is_system_path(&d.path().join("WindowsOld").join("a.txt"), &dirs), "only whole folder names");
+        assert!(!is_system_path(&d.path().join("Documents").join("a.pdf"), &dirs));
+        if cfg!(windows) && std::env::var_os("SystemRoot").is_some() {
+            let root = PathBuf::from(std::env::var_os("SystemRoot").unwrap());
+            assert!(check_user_path(&root.join("System32").join("evil.dll")).is_err());
+            if let Some(a) = std::env::var_os("APPDATA") {
+                let startup = PathBuf::from(a).join(r"Microsoft\Windows\Start Menu\Programs\Startup\run.cmd");
+                assert!(check_user_path(&startup).is_err());
+            }
+            assert!(check_user_path(d.path()).is_ok());
+            // The commands that take a path: add a source, write a backup.
+            let (_vd, v) = test_vault();
+            let add = crate::change::Change::AddSource { path: root.join("System32").display().to_string() };
+            assert!(matches!(crate::change::apply(&v, &crate::change::Actor::User, add), Err(Error::Denied(_))));
+            assert!(matches!(crate::backup::export(&v, &root.join("evil.dossier")), Err(Error::Denied(_))));
+        }
     }
 
     #[test]
