@@ -854,11 +854,9 @@ mod tests {
             s.spawn(|| {
                 while !done.load(Ordering::SeqCst) {
                     std::thread::sleep(Duration::from_millis(23));
-                    // Pretend the user has been away, so the tick really decides to lock.
-                    if let Ok(mut t) = st.last_activity.lock() {
-                        *t = Instant::now() - Duration::from_secs(3600);
-                    }
-                    if st.auto_lock_tick(Duration::from_secs(60)) {
+                    // A zero idle limit: the real decision code locks whenever a session exists
+                    // (backdating last_activity raced with each unlock resetting it).
+                    if st.auto_lock_tick(Duration::ZERO) {
                         auto_locks.fetch_add(1, Ordering::SeqCst);
                     }
                 }
