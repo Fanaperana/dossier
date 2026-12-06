@@ -75,14 +75,15 @@ export function DicewarePicker({ value, onRoll }: { value: string; onRoll(passph
       {current && (
         <div className="space-y-1.5">
           <div className="flex items-start gap-1">
-            <div className={cn('min-h-8 flex-1 rounded-md border border-input bg-card px-2 py-1.5 font-mono text-[13px] leading-snug break-words', !show && 'blur-[5px] select-none')}>
+            {/* Two columns read top to bottom like a written list: 1-2 / 3-4 / ... with numbers in a fixed column. */}
+            <ol className={cn('grid flex-1 grid-cols-2 gap-1 font-mono text-[13px]', !show && 'blur-[5px] select-none')}>
               {current.split(' ').map((w, i) => (
-                <span key={i} className="mr-3 inline-block">
-                  <span className="mr-1 text-[10px] text-faint">{i + 1}</span>
-                  {w}
-                </span>
+                <li key={i} className="flex h-7 min-w-0 items-center gap-2 rounded-md border border-input bg-card px-2">
+                  <span className="w-3.5 shrink-0 text-right text-[10.5px] tabular-nums text-faint">{i + 1}</span>
+                  <span className="truncate">{w}</span>
+                </li>
               ))}
-            </div>
+            </ol>
             <Tip label={show ? 'Hide' : 'Show'}>
               <Button type="button" variant="ghost" size="icon" onClick={() => setShow(!show)} aria-label={show ? 'Hide the words' : 'Show the words'}>
                 {show ? <EyeOff /> : <Eye />}
