@@ -589,7 +589,7 @@ mod tests {
         let (_d, v) = crate::vault::test_vault();
         let jane = statement(&v, "Jane's", 30, Some("Jane Marie Sample"));
         let _john = statement(&v, "John's", 5, Some("John Sample"));
-        let _none = statement(&v, "Nobody's", 1, None);
+        let none = statement(&v, "Nobody's", 1, None);
         for name in ["jane marie sample", "SAMPLE, Jane Marie", "Jane Sample", "sample jane"] {
             let i = preview(&v, statements_pack(1, Some(name))).unwrap().items.remove(0);
             assert_eq!(i.chosen.map(|d| d.id), Some(jane.clone()), "{name}");
@@ -599,7 +599,7 @@ mod tests {
         assert_eq!(preview(&v, statements_pack(1, Some("Jane"))).unwrap().items[0].state, "missing");
         assert_eq!(preview(&v, statements_pack(1, Some("Jane Doe"))).unwrap().items[0].state, "missing");
         // No holder: everyone's documents, the freshest first.
-        assert_eq!(preview(&v, statements_pack(1, None)).unwrap().items[0].chosen.as_ref().unwrap().title, "Nobody's");
+        assert_eq!(preview(&v, statements_pack(1, None)).unwrap().items[0].chosen.as_ref().unwrap().id, none);
         // Saved and read back, the holder and look stay; "  " is no holder.
         let mut p = statements_pack(1, Some(" Jane Sample "));
         (p.icon, p.tone) = ("plane".into(), "blue".into());
