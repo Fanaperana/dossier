@@ -5,7 +5,7 @@ Run 2026-12-05. Personal swept `tmp/fixtures`; edge cases in Family with copies 
 | ID | Result | Note |
 | --- | --- | --- |
 | B1 | pass | Suggested: Documents, Downloads, Desktop, Pictures, OneDrive, drives C: to F:. A click on Pictures added it with a toast (removed again before any sweep). |
-| B2 | n/t | Folder dialog not driven; `apply add_source` used for `tmp/fixtures` and the `tmp/edge` folders. |
+| B2 | pass | Add folder… → "Choose a folder to sweep" → `tmp/fixtures-photos/rot90` added and swept (wave 5), via scripts/dialog.ps1. |
 | B3 | pass | Adding `test-vaults/personal` (the open vault) is refused: "the vault folder cannot be a source". A parent folder is allowed and the sweep skips the vault folder inside it (`scan::skip_dir`). |
 | B4 | pass | No sources: "Sweep now" disabled. |
 | B5 | pass | Card went "Reading text (OCR)" → "The local AI is reading" (file name and "N waiting") → "Up to date". Counts match truth.json: 10 to review, 2 skipped, 1 duplicate; source row "13 files". |

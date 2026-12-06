@@ -18,10 +18,10 @@ Run 2026-12-05. Personal (10 documents from `tmp/fixtures`) unless noted; D17, D
 | D12 | pass | Notes saved only on blur (empty before, text after). |
 | D13 | pass | Star: sidebar Starred 1 and the Starred view lists it; unstar: view empty. |
 | D14 | pass | Typed number "EMP-0042" and a note, then Re-run AI: toast "Queued for the AI. Values you typed stay."; after the AI ran both were kept. |
-| D15 | n/t | Save dialog not driven; `doc_save_original` wrote `tmp/edge/saved-letter.docx`, byte-identical to the fixture. |
+| D15 | pass | "Save a decrypted copy" → `tmp/edge/w41-doc-copy.png`, 61 383 bytes = the original birth cert.png (wave 5), via scripts/dialog.ps1. |
 | D16 | pass | Copy link button and a copy event on the previewed row both put `[[file:<id>\|<title>]]` on the clipboard (toast "Copied a link …"). |
 | D17 | fixed | Family: Delete → Keep kept it, Delete → confirm removed it, original file byte-identical. Bug: in the side panel the confirm wrapped into four lines and pushed Keep out of view, and with a Versions tab the Delete button itself was cut off. Fixed: Delete is an icon in the action row and the confirm is its own full-width strip under the title (src/components/doc-panel.tsx). After deleting, the file shows in To review again and can be re-added. |
-| D18 | n/t | Save dialog not driven; selecting rows shows "One PDF" and "Zip"; `docs_export` of 4 documents gave a 4-page PDF and a zip with 4 files. |
+| D18 | pass | Two rows selected → Zip → "Export decrypted copies" → `tmp/edge/w41-docs.zip` with "01 Document - …" and "02 Document - …" (wave 5); One PDF uses the same dialog, via scripts/dialog.ps1. |
 | D19 | pass | Hover cards (real pointer events) on a table name, a card, a Home "Recently added" card and a pack item; a click on the name closed the card and opened the document. |
 | D20 | pass | Related: other passport first, then same-holder documents. Versions (Family, after a changed save): tab "Versions 1" with note, size, Open and Restore. |
 | D21 | pass | 170-character title wraps in the panel and truncates in table and cards; Thai title renders in table, cards and panel. |

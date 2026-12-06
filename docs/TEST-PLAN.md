@@ -218,3 +218,52 @@ listed in area N). Never a real document.
 | N6 | 0-byte and huge (> 80 MB) files | Skipped by the sweep |
 | N7 | Same file in two folders | One document, one duplicate |
 | N8 | Console errors during the whole pass | None unexplained |
+
+## W. Wave 5
+
+Native dialogs are driven with `pwsh scripts/dialog.ps1 -Title "<dialog title>" -Path "<path>"` (`-Pick folder`
+for folder pickers, `-Cancel` to cancel, `-Title "Print" -Cancel` for the print preview).
+
+| ID | Action | Expected |
+| --- | --- | --- |
+| W1 | PDF editor: add a text box, then Ctrl K → another screen, Back, Lock, window close (X) | "You have unsaved changes": Cancel stays, Discard leaves, Save saves a version and leaves; X with no edits closes at once; X on the lock screen closes |
+| W2 | Page editor: type, then within 0.7 s click another sidebar item | Saves and leaves without asking |
+| W3 | Image → Edit PDF → Save as PDF | The new document opens, no dialog |
+| W4 | Form PDF: type values, change a pre-filled field, tick a checkbox, save, reopen; Fill from my vault, accept 3 | Values at the right size, old text hidden, ✓ shown, same after reopen; "AI suggested N of M · 3 accepted" |
+| W5 | Ink: draw, select, drag the bottom-right handle, save, reopen | Resized |
+| W6 | Thai text box "ที่อยู่ ผู้ใหญ่ น้ำ", save, open the saved file | Marks stacked correctly |
+| W7 | Delegation: Revoke a token; Copy token | Keep / Revoke: Keep cancels, Revoke revokes; clipboard warning shown |
+| W8 | Page editor `[[passport` | Two passports show different details |
+| W9 | Lock screen with two vaults named Personal | "in …" badges and "last opened" |
+| W10 | Lock, write `in-use.json` with a heartbeat 120 s old, unlock | "open on another PC (last seen 2 min ago)", passphrase kept, Open anyway unlocks |
+| W11 | While unlocked, watch `in-use.json`; then Lock | Heartbeat changes each minute; gone after Lock |
+| W12 | Empty `index (1).db` in the vault folder, unlock | Warning naming it |
+| W13 | Pack with a Thai DOCX → One PDF | Thai renders |
+| W14 | Page with a pasted screenshot and a pipe table → Export as Word | Image, header row, borders |
+| W15 | PDF preview, PDF editor, DOCX preview, thumbnails on Home and Documents | All work; no CORS errors in the console |
+| W16 | Delegation tag box: `# #`, `# #tax`; a token with only `#` | No chip; `tax`; refused |
+| W17 | MCP with Origin http://localhost.evil.com; locked with no token vs a bad token; facts-only token searching a word only in the text | Refused; the same 401; not found |
+| W18 | Start the Tauri MCP server against `pnpm dev:app` | The bridge connects |
+| W19 | Settings → AI address http://127.0.0.1:11999; search "passport" twice | "Local AI is not running. Start Ollama, or turn local AI off."; no ~2 s wait |
+| W20 | Sweep, Pause while reading | Sidebar "N waiting" = Sources "N waiting" |
+| W21 | Delete a swept document, Sweep now; then Add files with the same file | Inbox → Ignored "you deleted this from the vault"; Add files adds it again |
+| W22 | Page titled "Untitled" → Save to the vault as Word | After the AI pass the title is still "Untitled" |
+| W23 | Visa pack with only a home insurance policy; an undated just-added document | "Travel or health insurance" Missing; "Needs a date" for Proof of address |
+| W24 | Restore from a half-length copy of a backup | "incomplete or damaged" |
+| W25 | Ask Dossier a question with a date or number in the answer | Links kept; no false "Check this in the document" |
+| W26 | Add the locked PDF (password `secret-open-pw`) by sweep | Inbox → Errors "Enter password…"; wrong password in red; right one reads it and the row moves to To review |
+| W27 | Add the locked PDF to the vault | Amber "Enter password…" banner; after the password the Text tab fills |
+| W28 | Lock and unlock | The password is not remembered |
+| W29 | Sweep a sideways photo (`tmp/fixtures-photos/rot90`) | Read upright: portrait thumbnail, right type |
+| W30 | Auto-lock 5 min, idle while the worker reads a sweep; then scroll or click now and then | Locks when idle; stays open with activity |
+| W31 | Start a sweep with AI on, press Lock | Lock screen at once |
+| W32 | Unlock with the recovery key | "Set a new passphrase"; the new one unlocks after Lock; "Not now" goes in |
+| W33 | Settings: change the passphrase with the recovery key as "Current" | Changed |
+| W34 | Settings: tick "Also replace the data key", new passphrase, Change (on a throwaway vault) | New recovery key dialog; documents and thumbnails open; tokens revoked; old recovery key fails |
+| W35 | Backup, then restore into a new folder, unlock | No warning on the first unlock |
+| W36 | Copy a recovery key / token | Warning shown; clipboard empty after 60 s |
+| W37 | `add_files` with `C:\Windows\win.ini` | Refused with "system folder" |
+| W38 | Back up ("Save an encrypted backup"), Restore ("Choose a Dossier backup", "Where should the vault live?") via the dialogs | Backup written; restore works |
+| W39 | Sidebar Add files ("Add documents to the vault") via the dialog | Files added |
+| W40 | Sources → Add folder ("Choose a folder to sweep") via the folder picker | Source added |
+| W41 | Exports and vault folders via the dialogs: "Save a decrypted copy", "Export decrypted copies", "Export the pack (decrypted)", "Export the page", "Export a decrypted copy", "Open a vault folder (it has vault.json)", "Choose where the vault lives" | Each writes the file or picks the folder |

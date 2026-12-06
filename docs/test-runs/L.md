@@ -4,8 +4,8 @@ Run 2026-12-05, Personal vault. Files under tmp/l-backup and tmp/l-restored only
 
 | ID | Result | Note |
 | --- | --- | --- |
-| L1 | n/t | Save dialog n/t. `backup_export` to tmp/l-backup/Dossier Personal 2026-12-05.dossier: 30 files, 1.35 MB, 27 ms; the zip holds vault.json, index.db (after a WAL checkpoint), blobs and manifest.json. Settings card then shows "Last backup 4 min ago · 5 Dec 2026". |
-| L2 | n/t | Open dialog n/t. `backup_inspect` (Personal, 15 documents, 3 pages) and `backup_restore` into tmp/l-restored/Personal; it then appears on the lock screen and opens with the passphrase: 15 documents, 3 pages, the paste added to "Visa notes" this run, both tokens, sources; files open (Thai ID preview and facts). |
+| L1 | pass | Create backup… → "Save an encrypted backup" → `tmp/w-backup/empty-w38.dossier` (370 KB); card then shows "Last backup just now" (wave 5, Empty vault), via scripts/dialog.ps1. |
+| L2 | pass | Restore a backup… → "Choose a Dossier backup" → "Where should the vault live?" (folder picker) → `tmp/w-restore/Empty`; it opens with the passphrase, 2 documents with previews (wave 5), via scripts/dialog.ps1. |
 | L3 | pass | Into the restored vault folder: "a vault already exists in …"; into tmp/edge: "… is not empty; choose an empty folder". |
 | L4 | pass | 16 bytes flipped inside one blob: inspect still reads the manifest, restore refuses "blobs/0e/… is damaged in the backup" and leaves no folder. Half-length file: "this is not a Dossier backup file", nothing left. |
 | L5 | pass | A zip export, a PDF and a missing path: "this is not a Dossier backup file" / "not found". |

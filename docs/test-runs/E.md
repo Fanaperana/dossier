@@ -13,7 +13,7 @@ Run 2026-12-05, Personal vault, AI on (qwen3:8b).
 | E7 | pass | Read view renders headings, lists, checkbox, quote, code, table and chips; chip click opens. |
 | E8 | fixed | Presets, free text (Ctrl Enter) and selection (replaced "Trip to Bangkok checklist" with the capitals version) all insert Markdown; AI off → toast "Local AI is off. Turn it on in Settings." Fixed: with no cursor placed yet the AI text went above the whole page (cursor 0); now it goes at the end until the user clicks into the text (src/components/editor/cm-editor.tsx). |
 | E9 | pass | Synthetic paste of a PNG: added to the vault (toast), `[[file:…\|Pasted 2026-12-05 06.21]]` inserted at the cursor. |
-| E10 | n/t | Save dialog not driven; same code path (`markdownToDocx` + `write_export`) wrote tmp/edge/visa-notes.md (424 B) and .docx (10 KB, all headings, list items, checklist and chip titles in document.xml). |
+| E10 | pass | Export as Word… and Export as Markdown… → "Export the page" → `tmp/edge/w14-page.docx` (table, header row, borders, image) and `.md` (wave 5), via scripts/dialog.ps1. |
 | E11 | pass | "Save to the vault as Word" made `Untitled.docx` with the page tag `visa` and added a "Saved as Word" chip to the page. |
 | E12 | fixed | Links (3) and backlinks right, click opens. Fixed: Related ignored the holder of linked documents although the panel says "share a tag or the holder with the documents linked here"; pages now take the holders of their linked documents (crates/core/src/pages.rs, test extended). Visa notes now lists the other Jane Marie Sample documents as "same holder". |
 | E13 | pass | Delete page: Keep keeps it, Delete removes it and goes to Pages; the page that linked to it no longer lists it (`links_pages` 0). |
