@@ -1,4 +1,5 @@
 import { CircleAlert, CircleCheck, LoaderCircle, Monitor, Moon, Sun } from 'lucide-react';
+import { DicewarePicker } from '@/components/diceware';
 import { useEffect, useState, type ReactNode } from 'react';
 import { BackupCard } from '@/components/backup';
 import { RecoveryKeyBox } from '@/components/secret';
@@ -237,6 +238,9 @@ export function SettingsPage() {
                 <Input id="pw-current" type="password" value={pw.current} onChange={(e) => setPw({ ...pw, current: e.target.value })} />
                 <label htmlFor="pw-next">New passphrase</label>
                 <Input id="pw-next" type="password" value={pw.next} onChange={(e) => setPw({ ...pw, next: e.target.value })} />
+                <div className="col-start-2">
+                  <DicewarePicker value={pw.next} onRoll={(p) => setPw((x) => ({ ...x, next: p, again: p }))} />
+                </div>
                 <label htmlFor="pw-again">New, again</label>
                 <Input id="pw-again" type="password" value={pw.again} onChange={(e) => setPw({ ...pw, again: e.target.value })} />
                 <div className="col-start-2">
