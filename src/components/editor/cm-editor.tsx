@@ -16,6 +16,7 @@ import { Decoration, EditorView, ViewPlugin, WidgetType, drawSelection, dropCurs
 import { tags as t } from '@lezer/highlight';
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { api, type DocSummary, type PageSummary } from '@/lib/api';
+import { rankGroups } from './link-rank';
 import { FloatingLinkCard, LINK_RE, SVG, docDetails, pageDetails, type LinkKind } from './links';
 import './editor.css';
 
@@ -126,6 +127,9 @@ function preview(view: EditorView): DecorationSet {
   }
   const touches = (from: number, to: number) => state.selection.ranges.some((r) => r.from <= to && r.to >= from);
   const out: Range<Decoration>[] = [];
+  // Mark decorations (styling only) stay out of the overlap check below: a ticked item's
+  // strike-through mark spans the line and would otherwise drop every link chip on it.
+  const marks: Range<Decoration>[] = [];
   const lineClass = new Map<number, string>();
   const addLine = (pos: number, cls: string) => {
     const l = state.doc.lineAt(pos);
@@ -168,7 +172,7 @@ function preview(view: EditorView): DecorationSet {
         } else if (name === 'TaskMarker') {
           const done = /x/i.test(state.doc.sliceString(node.from, node.to));
           out.push(Decoration.replace({ widget: new CheckWidget(done, node.from) }).range(node.from, Math.min(ln.to, node.to + 1)));
-          if (done) out.push(Decoration.mark({ class: 'pg-task-done' }).range(Math.min(ln.to, node.to + 1), ln.to));
+          if (done) marks.push(Decoration.mark({ class: 'pg-task-done' }).range(Math.min(ln.to, node.to + 1), ln.to));
         }
       },
     });
@@ -195,7 +199,7 @@ function preview(view: EditorView): DecorationSet {
     if (replaces) last = r.to;
     clean.push(r);
   }
-  return Decoration.set(clean, true);
+  return Decoration.set([...clean, ...marks], true);
 }
 
 const previewPlugin = ViewPlugin.fromClass(
@@ -230,11 +234,19 @@ function linkSource(getCtx: () => Ctx) {
     const from = cx.pos - m[0].length + 2;
     let found: { docs: DocSummary[]; pages: PageSummary[] };
     try {
-      found = await api.searchAll(m[2]!.trim(), 12);
+      found = await api.searchAll(m[2]!.trim(), 30);
     } catch {
       return null;
     }
     if (cx.aborted) return null;
+    // Search also returns loosely related items (a "pass" query finds a parking permit by meaning):
+    // show the ones named like the query, and the rest only when none is.
+    const typeLabel = getCtx().typeLabel;
+    const [docs, pages] = rankGroups<DocSummary | PageSummary>(m[2]!, [
+      { items: found.docs, fields: (d) => [d.title, typeLabel((d as DocSummary).doc_type), (d as DocSummary).holder] },
+      { items: found.pages, fields: (p) => [p.title] },
+    ]);
+    found = { docs: (docs as DocSummary[]).slice(0, 12), pages: (pages as PageSummary[]).slice(0, 12) };
     const apply = (k: LinkKind, id: string, title: string) => (view: EditorView, _c: Completion, f: number, to: number) => {
       const end = view.state.doc.sliceString(to, to + 2) === ']]' ? to + 2 : to;
       const insert = `${k}:${id}|${title.replace(/[\]|\n]/g, ' ').trim()}]]`;
@@ -242,7 +254,7 @@ function linkSource(getCtx: () => Ctx) {
     };
     const options: Opt[] = [];
     if (kind !== 'page') {
-      const details = docDetails(found.docs, getCtx().typeLabel);
+      const details = docDetails(found.docs, typeLabel);
       found.docs.forEach((d, i) => options.push({ label: d.title, detail: details[i], section: 'Documents', svg: 'file', apply: apply('file', d.id, d.title) }));
     }
     if (kind !== 'file') {
