@@ -15,6 +15,7 @@ import { DocumentsPage } from './pages/documents';
 import { HomePage } from './pages/home';
 import { InboxPage } from './pages/inbox';
 import { LockScreen } from './pages/lock';
+import { PackEditorPage } from './pages/pack-editor';
 import { PacksPage } from './pages/packs';
 import { PageEditor, PagesList } from './pages/page-editor';
 import { PdfEditor } from './pages/pdf-editor';
@@ -35,6 +36,8 @@ function Main() {
       return <SourcesPage />;
     case 'packs':
       return <PacksPage initial={route.id} />;
+    case 'pack-edit':
+      return <PackEditorPage key={route.id ?? 'new'} id={route.id} />;
     case 'delegation':
       return <DelegationPage />;
     case 'settings':

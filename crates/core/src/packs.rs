@@ -39,6 +39,13 @@ pub struct PackItem {
     pub optional: bool,
     #[serde(default)]
     pub note: String,
+    /// How many documents the item needs, e.g. 3 for "the 3 latest bank statements".
+    #[serde(default = "one")]
+    pub count: u32,
+}
+
+fn one() -> u32 {
+    1
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -52,15 +59,30 @@ pub struct Pack {
     pub builtin: bool,
     #[serde(default)]
     pub updated_at: String,
+    /// The person the pack is for: only their documents count. Names match loosely (case and
+    /// word order do not matter).
+    #[serde(default)]
+    pub holder: Option<String>,
+    /// A Lucide icon name from the editor's set, or an emoji. Empty: the default icon.
+    #[serde(default)]
+    pub icon: String,
+    /// A colour tone name (blue, green, ...). Empty: grey.
+    #[serde(default)]
+    pub tone: String,
 }
 
 #[derive(Clone, Debug, Serialize)]
 pub struct ItemCheck {
     pub item: PackItem,
-    /// `ok`, `missing`, `expired`, `too_old`, `expires_soon`, `needs_date`.
+    /// `ok`, `missing`, `partial`, `expired`, `too_old`, `expires_soon`, `needs_date`.
     pub state: String,
     pub problem: Option<String>,
+    /// The first picked document (the only one when `count` is 1).
     pub chosen: Option<DocSummary>,
+    /// All picked documents, best first, at most `count`.
+    pub chosen_all: Vec<DocSummary>,
+    /// How many of `chosen_all` meet every rule.
+    pub good: usize,
     pub picked_by_user: bool,
     pub options: Vec<DocSummary>,
 }
@@ -88,6 +110,7 @@ fn item(id: &str, label: &str, types: &[&str], proves: Option<&str>, min_valid: 
         max_age_days: max_age,
         optional,
         note: note.into(),
+        count: 1,
     }
 }
 
@@ -99,9 +122,27 @@ fn travel_insurance() -> PackItem {
     PackItem { words_any: TRAVEL_HEALTH.iter().map(|w| w.to_string()).collect(), ..item("insurance", "Travel or health insurance", &["insurance"], None, Some(0), None, true, "") }
 }
 
+/// The icon and tone a built-in pack starts with.
+fn builtin_look(id: &str) -> (&'static str, &'static str) {
+    match id {
+        "visa" => ("plane", "blue"),
+        "rental" => ("house", "amber"),
+        "kyc" => ("landmark", "teal"),
+        "us-tax" => ("receipt-text", "purple"),
+        "th-visa-ext" => ("stamp", "pink"),
+        "license-renewal" => ("car-front", "green"),
+        _ => ("", ""),
+    }
+}
+
 /// Packs saved before an item learned a rule get it on read (the visa pack's insurance item
-/// accepted any insurance, so a home policy was picked).
+/// accepted any insurance, so a home policy was picked). Built-in packs saved before packs had
+/// a look get their icon and tone.
 fn upgrade(mut p: Pack) -> Pack {
+    if p.builtin && p.icon.is_empty() && p.tone.is_empty() {
+        let (icon, tone) = builtin_look(&p.id);
+        (p.icon, p.tone) = (icon.into(), tone.into());
+    }
     if p.builtin && p.id == "visa" {
         for it in &mut p.items {
             if it.id == "insurance" && it.words_any.is_empty() && it.types == ["insurance"] {
@@ -115,7 +156,10 @@ fn upgrade(mut p: Pack) -> Pack {
 /// Starting templates. They are ordinary packs: the user can change or delete them.
 pub fn builtin() -> Vec<Pack> {
     let photo_id = &["passport", "national_id", "drivers_license", "residence_permit"];
-    let p = |id: &str, name: &str, description: &str, items: Vec<PackItem>| Pack { id: id.into(), name: name.into(), description: description.into(), items, builtin: true, updated_at: String::new() };
+    let p = |id: &str, name: &str, description: &str, items: Vec<PackItem>| {
+        let (icon, tone) = builtin_look(id);
+        Pack { id: id.into(), name: name.into(), description: description.into(), items, builtin: true, updated_at: String::new(), holder: None, icon: icon.into(), tone: tone.into() }
+    };
     vec![
         p("visa", "Visa application", "Typical consulate checklist. Check the embassy site for the exact list.", vec![
             item("passport", "Passport, valid 6+ months", &["passport"], None, Some(180), None, false, "Most countries ask for 6 months of validity after arrival."),
@@ -166,6 +210,29 @@ pub(crate) fn seed_builtin(vault: &Vault) -> Result<()> {
     Ok(())
 }
 
+/// Clean what the editor sends: type ids, tags, words, country, holder, count, and item ids
+/// (unique, so picks and list keys stay apart).
+fn normalize(pack: &mut Pack) {
+    let mut seen = std::collections::HashSet::new();
+    for (i, it) in pack.items.iter_mut().enumerate() {
+        if it.id.trim().is_empty() || seen.contains(&it.id) {
+            let mut n = i + 1;
+            while seen.contains(&format!("item-{n}")) {
+                n += 1;
+            }
+            it.id = format!("item-{n}");
+        }
+        seen.insert(it.id.clone());
+        it.types = it.types.iter().map(|t| crate::doctypes::normalize(t).to_string()).collect();
+        it.types.dedup();
+        it.tags_any = it.tags_any.iter().map(|t| crate::docs::normalize_tag(t)).filter(|t| !t.is_empty()).collect();
+        it.words_any = it.words_any.iter().map(|w| w.trim().to_lowercase()).filter(|w| !w.is_empty()).collect();
+        it.country = crate::docs::clean_country(it.country.as_deref());
+        it.count = it.count.clamp(1, 50);
+    }
+    pack.holder = pack.holder.as_deref().map(str::trim).filter(|h| !h.is_empty()).map(String::from);
+}
+
 pub fn save(vault: &Vault, mut pack: Pack) -> Result<String> {
     if pack.name.trim().is_empty() {
         return Err(Error::Invalid("the pack needs a name".into()));
@@ -173,29 +240,60 @@ pub fn save(vault: &Vault, mut pack: Pack) -> Result<String> {
     if pack.id.trim().is_empty() {
         pack.id = uuid::Uuid::new_v4().to_string();
     }
-    for (i, it) in pack.items.iter_mut().enumerate() {
-        if it.id.trim().is_empty() {
-            it.id = format!("item-{}", i + 1);
-        }
-        it.types = it.types.iter().map(|t| crate::doctypes::normalize(t).to_string()).collect();
-        it.tags_any = it.tags_any.iter().map(|t| crate::docs::normalize_tag(t)).filter(|t| !t.is_empty()).collect();
-        it.words_any = it.words_any.iter().map(|w| w.trim().to_lowercase()).filter(|w| !w.is_empty()).collect();
-        it.country = crate::docs::clean_country(it.country.as_deref());
-    }
+    normalize(&mut pack);
     vault.conn()?.execute(
-        "INSERT INTO packs(id, name, description, items_json, builtin, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-         ON CONFLICT(id) DO UPDATE SET name = excluded.name, description = excluded.description, items_json = excluded.items_json, updated_at = excluded.updated_at",
-        params![pack.id, pack.name.trim(), pack.description, serde_json::to_string(&pack.items)?, pack.builtin, crate::now()],
+        "INSERT INTO packs(id, name, description, items_json, builtin, updated_at, holder, icon, tone) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+         ON CONFLICT(id) DO UPDATE SET name = excluded.name, description = excluded.description, items_json = excluded.items_json, updated_at = excluded.updated_at,
+           holder = excluded.holder, icon = excluded.icon, tone = excluded.tone",
+        params![pack.id, pack.name.trim(), pack.description, serde_json::to_string(&pack.items)?, pack.builtin, crate::now(), pack.holder, pack.icon.trim(), pack.tone.trim()],
     )?;
     Ok(pack.id)
 }
 
+/// The holders named on documents in the vault, the most common first (for the "For" picker).
+pub fn holders(vault: &Vault) -> Result<Vec<String>> {
+    let conn = vault.conn()?;
+    let mut st = conn.prepare("SELECT holder FROM documents WHERE holder IS NOT NULL AND trim(holder) <> '' GROUP BY holder ORDER BY count(*) DESC, holder LIMIT 200")?;
+    let rows = st.query_map([], |r| r.get::<_, String>(0))?;
+    Ok(rows.collect::<std::result::Result<_, _>>()?)
+}
+
+/// The words of a name, lower case, sorted: "SAMPLE, Jane" and "jane sample" give the same.
+fn name_words(s: &str) -> Vec<String> {
+    let mut w: Vec<String> = s.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_lowercase).collect();
+    w.sort();
+    w.dedup();
+    w
+}
+
+/// Is the document's holder the pack's person? Case, commas and word order do not matter, and a
+/// name of two or more words also matches a longer name that holds all of them ("Jane Sample"
+/// is "Jane Marie Sample"). A document without a holder does not count.
+pub fn holder_matches(pack_holder: &str, doc_holder: Option<&str>) -> bool {
+    let want = name_words(pack_holder);
+    if want.is_empty() {
+        return true;
+    }
+    let Some(have) = doc_holder.map(name_words) else { return false };
+    want == have || (want.len() >= 2 && want.iter().all(|w| have.contains(w)))
+}
+
 pub fn list(vault: &Vault) -> Result<Vec<Pack>> {
     let conn = vault.conn()?;
-    let mut st = conn.prepare("SELECT id, name, description, items_json, builtin, updated_at FROM packs ORDER BY builtin, name")?;
+    let mut st = conn.prepare("SELECT id, name, description, items_json, builtin, updated_at, holder, icon, tone FROM packs ORDER BY builtin, name")?;
     let rows = st.query_map([], |r| {
         let items: String = r.get(3)?;
-        Ok(Pack { id: r.get(0)?, name: r.get(1)?, description: r.get(2)?, items: serde_json::from_str(&items).unwrap_or_default(), builtin: r.get(4)?, updated_at: r.get(5)? })
+        Ok(Pack {
+            id: r.get(0)?,
+            name: r.get(1)?,
+            description: r.get(2)?,
+            items: serde_json::from_str(&items).unwrap_or_default(),
+            builtin: r.get(4)?,
+            updated_at: r.get(5)?,
+            holder: r.get(6)?,
+            icon: r.get(7)?,
+            tone: r.get(8)?,
+        })
     })?;
     Ok(rows.map(|r| r.map(upgrade)).collect::<std::result::Result<_, _>>()?)
 }
@@ -293,9 +391,24 @@ fn freshness(d: &DocSummary) -> String {
 pub fn check(vault: &Vault, pack_id: &str, scope: Option<&crate::tokens::Scope>) -> Result<PackCheck> {
     let pack = list(vault)?.into_iter().find(|p| p.id == pack_id).ok_or_else(|| Error::NotFound(format!("pack {pack_id}")))?;
     let user_picks = picks(vault, pack_id)?;
+    evaluate(vault, pack, &user_picks, scope)
+}
+
+/// Check a pack that is not saved (the editor's live preview). The picks saved for a pack with
+/// the same id still apply, so the preview shows what the pack view will show after Save.
+pub fn preview(vault: &Vault, mut pack: Pack) -> Result<PackCheck> {
+    normalize(&mut pack);
+    let user_picks = if pack.id.is_empty() { BTreeMap::new() } else { picks(vault, &pack.id).unwrap_or_default() };
+    evaluate(vault, pack, &user_picks, None)
+}
+
+fn evaluate(vault: &Vault, pack: Pack, user_picks: &BTreeMap<String, String>, scope: Option<&crate::tokens::Scope>) -> Result<PackCheck> {
     let mut all = crate::docs::list(vault, &DocFilter::default())?;
     if let Some(s) = scope {
         all.retain(|d| s.allows(d));
+    }
+    if let Some(h) = pack.holder.as_deref() {
+        all.retain(|d| holder_matches(h, d.holder.as_deref()));
     }
     let today = crate::today();
     let mut items = Vec::new();
@@ -311,18 +424,31 @@ pub fn check(vault: &Vault, pack_id: &str, scope: Option<&crate::tokens::Scope>)
             let by_date = if it.min_valid_days.is_some() { validity(b).cmp(&validity(a)) } else { freshness(b).cmp(&freshness(a)) };
             by_problem.then(by_date).then_with(|| b.added_at.cmp(&a.added_at))
         });
+        // The user's pick comes first; the best of the others fill the rest of `count`.
         let picked = user_picks.get(&it.id).and_then(|id| all.iter().find(|d| &d.id == id)).cloned();
         let picked_by_user = picked.is_some();
-        let chosen = picked.or_else(|| options.first().cloned());
-        let (state, problem_text) = match &chosen {
-            None => ("missing".to_string(), None),
-            Some(d) => match problem(it, d, today) {
-                Some((s, why)) => (s.to_string(), Some(why)),
-                None => ("ok".to_string(), None),
-            },
+        let need = it.count.max(1) as usize;
+        let mut chosen_all: Vec<DocSummary> = picked.into_iter().collect();
+        for o in &options {
+            if chosen_all.len() >= need {
+                break;
+            }
+            if !chosen_all.iter().any(|c| c.id == o.id) {
+                chosen_all.push(o.clone());
+            }
+        }
+        let good = chosen_all.iter().filter(|d| problem(it, d, today).is_none()).count();
+        let first_problem = chosen_all.iter().find_map(|d| problem(it, d, today));
+        let (state, problem_text) = match first_problem {
+            _ if chosen_all.is_empty() => ("missing".to_string(), None),
+            _ if good >= need => ("ok".to_string(), None),
+            // Some good, not enough: "2 of 3", and why the others do not count.
+            p if good > 0 => ("partial".to_string(), Some(format!("{good} of {need}{}", p.map(|(_, why)| format!("; {why}")).unwrap_or_default()))),
+            Some((s, why)) => (s.to_string(), Some(if need > 1 { format!("0 of {need}; {why}") } else { why })),
+            None => ("partial".to_string(), Some(format!("{good} of {need}"))),
         };
-        options.truncate(8);
-        items.push(ItemCheck { item: it.clone(), state, problem: problem_text, chosen, picked_by_user, options });
+        options.truncate(8.max(need));
+        items.push(ItemCheck { item: it.clone(), state, problem: problem_text, chosen: chosen_all.first().cloned(), chosen_all, good, picked_by_user, options });
     }
     let need = items.iter().filter(|i| !i.item.optional).count();
     let have = items.iter().filter(|i| !i.item.optional && i.state == "ok").count();
@@ -408,5 +534,117 @@ mod tests {
         v.conn().unwrap().execute("UPDATE packs SET items_json = ?1 WHERE id = 'visa'", [serde_json::to_string(&old.items).unwrap()]).unwrap();
         assert_eq!(ins(&check(&v, "visa", None).unwrap()).options.len(), 1);
         assert!(has_word("a trip abroad", "trip") && !has_word("a strip mall", "trip"));
+    }
+
+    fn statements_pack(count: u32, holder: Option<&str>) -> Pack {
+        let mut it = item("bank", "Bank statements", &["bank_statement"], None, None, Some(90), false, "");
+        it.count = count;
+        Pack { id: String::new(), name: "Loan".into(), description: String::new(), items: vec![it], builtin: false, updated_at: String::new(), holder: holder.map(String::from), icon: String::new(), tone: String::new() }
+    }
+
+    fn statement(v: &Vault, title: &str, days_ago: i64, holder: Option<&str>) -> String {
+        let id = crate::docs::insert_for_test(v, title, "bank_statement");
+        let date = (crate::today() - time::Duration::days(days_ago)).to_string();
+        apply(v, &Actor::User, Change::UpdateDoc { id: id.clone(), patch: DocPatch { issue_date: Some(date), holder: holder.map(String::from), ..Default::default() } }).unwrap();
+        id
+    }
+
+    #[test]
+    fn count_picks_the_best_n_and_says_partial_when_short() {
+        let (_d, v) = crate::vault::test_vault();
+        let a = statement(&v, "March", 10, None);
+        let b = statement(&v, "February", 40, None);
+        let c = statement(&v, "Old", 400, None);
+        // Two good of three: partial, both good ones first, the old one fills the third place.
+        let i = preview(&v, statements_pack(3, None)).unwrap().items.remove(0);
+        assert_eq!(i.state, "partial");
+        assert_eq!(i.good, 2);
+        assert!(i.problem.as_deref().unwrap().starts_with("2 of 3"), "{:?}", i.problem);
+        assert_eq!(i.chosen_all.iter().map(|d| d.id.as_str()).collect::<Vec<_>>(), [a.as_str(), b.as_str(), c.as_str()]);
+        assert_eq!(i.chosen.unwrap().id, a);
+        // Two needed: the two freshest, ready.
+        let i = preview(&v, statements_pack(2, None)).unwrap().items.remove(0);
+        assert_eq!((i.state.as_str(), i.chosen_all.len(), i.good), ("ok", 2, 2));
+        // Fewer documents than needed, all good: still partial.
+        let i = preview(&v, statements_pack(5, None)).unwrap().items.remove(0);
+        assert_eq!((i.state.as_str(), i.problem.as_deref()), ("partial", Some("2 of 5; 400 days old; 90 days or newer needed")));
+        // One needed: unchanged from before count.
+        let p = preview(&v, statements_pack(1, None)).unwrap();
+        assert_eq!((p.items[0].state.as_str(), p.items[0].chosen_all.len()), ("ok", 1));
+        assert!(p.ready);
+    }
+
+    #[test]
+    fn saved_count_exports_every_picked_document_in_order() {
+        let (_d, v) = crate::vault::test_vault();
+        let a = statement(&v, "March", 10, None);
+        let b = statement(&v, "February", 40, None);
+        let id = save(&v, statements_pack(2, None)).unwrap();
+        let docs = crate::export::pack_docs(&v, &id).unwrap();
+        assert_eq!(docs, vec![(a, "Bank statements (1)".to_string()), (b, "Bank statements (2)".to_string())]);
+    }
+
+    #[test]
+    fn holder_keeps_only_that_persons_documents() {
+        let (_d, v) = crate::vault::test_vault();
+        let jane = statement(&v, "Jane's", 30, Some("Jane Marie Sample"));
+        let _john = statement(&v, "John's", 5, Some("John Sample"));
+        let _none = statement(&v, "Nobody's", 1, None);
+        for name in ["jane marie sample", "SAMPLE, Jane Marie", "Jane Sample", "sample jane"] {
+            let i = preview(&v, statements_pack(1, Some(name))).unwrap().items.remove(0);
+            assert_eq!(i.chosen.map(|d| d.id), Some(jane.clone()), "{name}");
+            assert_eq!(i.options.len(), 1, "{name}");
+        }
+        // One word is too loose to stand for a longer name; another person is not picked.
+        assert_eq!(preview(&v, statements_pack(1, Some("Jane"))).unwrap().items[0].state, "missing");
+        assert_eq!(preview(&v, statements_pack(1, Some("Jane Doe"))).unwrap().items[0].state, "missing");
+        // No holder: everyone's documents, the freshest first.
+        assert_eq!(preview(&v, statements_pack(1, None)).unwrap().items[0].chosen.as_ref().unwrap().title, "Nobody's");
+        // Saved and read back, the holder and look stay; "  " is no holder.
+        let mut p = statements_pack(1, Some(" Jane Sample "));
+        (p.icon, p.tone) = ("plane".into(), "blue".into());
+        let id = save(&v, p).unwrap();
+        let back = list(&v).unwrap().into_iter().find(|p| p.id == id).unwrap();
+        assert_eq!((back.holder.as_deref(), back.icon.as_str(), back.tone.as_str()), (Some("Jane Sample"), "plane", "blue"));
+        assert_eq!(check(&v, &id, None).unwrap().items[0].chosen.as_ref().map(|d| d.id.clone()), Some(jane));
+        let id2 = save(&v, statements_pack(1, Some("  "))).unwrap();
+        assert_eq!(list(&v).unwrap().into_iter().find(|p| p.id == id2).unwrap().holder, None);
+    }
+
+    #[test]
+    fn old_pack_json_loads_with_defaults() {
+        let items = r#"[{"id":"id","label":"Photo ID","types":["passport"],"proves":null,"tags_any":[],"country":null,"min_valid_days":0,"max_age_days":null,"optional":false,"note":""}]"#;
+        let parsed: Vec<PackItem> = serde_json::from_str(items).unwrap();
+        assert_eq!((parsed[0].count, parsed[0].words_any.len()), (1, 0));
+        let pack: Pack = serde_json::from_str(&format!(r#"{{"id":"x","name":"Old","items":{items}}}"#)).unwrap();
+        assert_eq!((pack.holder, pack.icon.as_str(), pack.tone.as_str(), pack.items[0].count), (None, "", "", 1));
+        // A row written before the new columns (defaults) reads back; a built-in gets its look.
+        let (_d, v) = crate::vault::test_vault();
+        v.conn().unwrap().execute("INSERT INTO packs(id, name, items_json, updated_at) VALUES ('old', 'Old', ?1, 'x')", [items]).unwrap();
+        v.conn().unwrap().execute("UPDATE packs SET icon = '', tone = '' WHERE id = 'visa'", []).unwrap();
+        let all = list(&v).unwrap();
+        let old = all.iter().find(|p| p.id == "old").unwrap();
+        assert_eq!((old.items[0].count, old.holder.clone(), old.icon.as_str()), (1, None, ""));
+        assert_eq!(all.iter().find(|p| p.id == "visa").unwrap().icon, "plane");
+    }
+
+    #[test]
+    fn preview_uses_the_saved_picks_and_clean_ids() {
+        let (_d, v) = crate::vault::test_vault();
+        let a = statement(&v, "March", 10, None);
+        let b = statement(&v, "February", 40, None);
+        let id = save(&v, statements_pack(1, None)).unwrap();
+        let mut p = list(&v).unwrap().into_iter().find(|p| p.id == id).unwrap();
+        pick(&v, &id, &p.items[0].id, Some(&b)).unwrap();
+        let i = preview(&v, p.clone()).unwrap().items.remove(0);
+        assert_eq!((i.chosen.unwrap().id, i.picked_by_user), (b.clone(), true));
+        // With count 2 the pick comes first, then the best other.
+        p.items[0].count = 2;
+        let i = preview(&v, p.clone()).unwrap().items.remove(0);
+        assert_eq!(i.chosen_all.iter().map(|d| d.id.clone()).collect::<Vec<_>>(), [b, a]);
+        // A duplicated item (same id) gets its own id.
+        p.items.push(p.items[0].clone());
+        let c = preview(&v, p).unwrap();
+        assert_ne!(c.items[0].item.id, c.items[1].item.id);
     }
 }

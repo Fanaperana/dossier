@@ -145,11 +145,17 @@ export interface PackItem {
   types: string[];
   proves: string | null;
   tags_any: string[];
+  /** Whole words; one must be in the title, tags, summary or text. */
+  words_any: string[];
   country: string | null;
+  /** Days the document must stay valid; 0 = not expired. */
   min_valid_days: number | null;
+  /** Issued within this many days. */
   max_age_days: number | null;
   optional: boolean;
   note: string;
+  /** How many documents the item needs (default 1). */
+  count: number;
 }
 
 export interface Pack {
@@ -159,13 +165,23 @@ export interface Pack {
   items: PackItem[];
   builtin: boolean;
   updated_at: string;
+  /** The person the pack is for: only their documents count. */
+  holder: string | null;
+  /** A Lucide icon name from the editor's set, or an emoji; empty for the default. */
+  icon: string;
+  /** A Tone name; empty for grey. */
+  tone: string;
 }
 
 export interface ItemCheck {
   item: PackItem;
-  state: 'ok' | 'missing' | 'expired' | 'too_old' | 'expires_soon' | 'needs_date';
+  state: 'ok' | 'missing' | 'partial' | 'expired' | 'too_old' | 'expires_soon' | 'needs_date';
   problem: string | null;
   chosen: DocSummary | null;
+  /** Every picked document, best first, at most `item.count`. */
+  chosen_all: DocSummary[];
+  /** How many of `chosen_all` meet every rule. */
+  good: number;
   picked_by_user: boolean;
   options: DocSummary[];
 }
@@ -430,6 +446,8 @@ export const api = {
 
   packs: () => invoke<Pack[]>('packs_list'),
   packCheck: (id: string) => invoke<PackCheck>('pack_check', { id }),
+  packPreview: (pack: Pack) => invoke<PackCheck>('pack_preview', { pack }),
+  packHolders: () => invoke<string[]>('pack_holders'),
   packExport: (id: string, path: string, format: 'pdf' | 'zip') => invoke<ExportReport>('pack_export', { id, path, format }),
   docsExport: (ids: string[], path: string, format: 'pdf' | 'zip') => invoke<ExportReport>('docs_export', { ids, path, format }),
 

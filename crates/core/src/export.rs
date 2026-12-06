@@ -28,10 +28,18 @@ const PAGE_W: f64 = 595.0;
 const PAGE_H: f64 = 842.0;
 const MARGIN: f64 = 24.0;
 
-/// The documents a pack export uses, in checklist order (missing items are left out).
+/// The documents a pack export uses, in checklist order: every picked document of an item, best
+/// first (missing items are left out).
 pub fn pack_docs(vault: &Vault, pack_id: &str) -> Result<Vec<(String, String)>> {
     let check = crate::packs::check(vault, pack_id, None)?;
-    Ok(check.items.into_iter().filter_map(|i| i.chosen.map(|d| (d.id, i.item.label))).collect())
+    let mut out = Vec::new();
+    for i in check.items {
+        let many = i.chosen_all.len() > 1;
+        for (n, d) in i.chosen_all.into_iter().enumerate() {
+            out.push((d.id, if many { format!("{} ({})", i.item.label, n + 1) } else { i.item.label.clone() }));
+        }
+    }
+    Ok(out)
 }
 
 pub fn export(vault: &Vault, docs: &[(String, String)], out: &Path, format: &str) -> Result<ExportReport> {

@@ -473,6 +473,20 @@ async fn pack_check(st: State<'_, AppState>, id: String) -> Res<dossier_core::pa
     blocking(move || dossier_core::packs::check(&v, &id, None)).await
 }
 
+/// Check a pack that is not saved yet (the editor's live preview).
+#[tauri::command]
+async fn pack_preview(st: State<'_, AppState>, pack: dossier_core::packs::Pack) -> Res<dossier_core::packs::PackCheck> {
+    let v = st.vault()?;
+    blocking(move || dossier_core::packs::preview(&v, pack)).await
+}
+
+/// The holders named on documents, for a pack's "For" picker.
+#[tauri::command]
+async fn pack_holders(st: State<'_, AppState>) -> Res<Vec<String>> {
+    let v = st.vault()?;
+    blocking(move || dossier_core::packs::holders(&v)).await
+}
+
 #[tauri::command]
 async fn pack_export(st: State<'_, AppState>, id: String, path: String, format: String) -> Res<dossier_core::export::ExportReport> {
     let v = st.vault()?;
@@ -712,6 +726,8 @@ pub fn run() {
             jobs_pause,
             packs_list,
             pack_check,
+            pack_preview,
+            pack_holders,
             pack_export,
             docs_export,
             tokens_list,

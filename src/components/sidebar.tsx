@@ -127,7 +127,7 @@ export function Sidebar({ onSearch }: { onSearch(): void }) {
           trailing={facets.inbox > 0 ? <span className="rounded bg-signal-soft px-1 text-[11px] font-medium tabular-nums text-signal">{facets.inbox}</span> : undefined}
         />
         <NavItem icon={<NotebookText />} label="Pages" active={route.name === 'pages'} onClick={() => go({ name: 'pages' })} />
-        <NavItem icon={<Package />} label="Packs" active={route.name === 'packs'} onClick={() => go({ name: 'packs' })} />
+        <NavItem icon={<Package />} label="Packs" active={route.name === 'packs' || route.name === 'pack-edit'} onClick={() => go({ name: 'packs' })} />
         <NavItem icon={<FolderSearch />} label="Sources" active={route.name === 'sources'} onClick={() => go({ name: 'sources' })} />
         <NavItem icon={<KeyRound />} label="Delegation" active={route.name === 'delegation'} onClick={() => go({ name: 'delegation' })} />
         <NavItem icon={<Activity />} label="Activity" active={route.name === 'activity'} onClick={() => go({ name: 'activity' })} />
