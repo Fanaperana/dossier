@@ -1,5 +1,5 @@
 import { ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronRight, X, type LucideIcon } from 'lucide-react';
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { createContext, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { cn } from '@/lib/utils';
 import { Button, Empty, Kbd, Tip } from './ui';
 
@@ -236,8 +236,12 @@ export function DataTable<T extends { id: string }>({
 
 const PEEK_KEY = 'dossier-peek-width';
 
+/** The right side of the preview's header: content inside a PeekPanel can put its actions there (a portal). */
+export const PeekHeaderSlot = createContext<HTMLElement | null>(null);
+
 export function PeekPanel({ label, onClose, toolbar, children }: { label: string; onClose(): void; toolbar?: ReactNode; children: ReactNode }) {
   const [width, setWidth] = useState(() => Number(localStorage.getItem(PEEK_KEY)) || 560);
+  const [slot, setSlot] = useState<HTMLDivElement | null>(null);
   const [, setViewport] = useState(window.innerWidth);
   useEffect(() => {
     const on = () => setViewport(window.innerWidth);
@@ -269,16 +273,20 @@ export function PeekPanel({ label, onClose, toolbar, children }: { label: string
         onDoubleClick={() => setWidth(560)}
         className="absolute inset-y-0 -left-1 z-20 w-2 cursor-col-resize hover:bg-signal/30"
       />
-      <div className="flex h-9 shrink-0 items-center gap-1 border-b border-border px-2">
+      {/* h-12 like the page header next to it, so both header lines run straight across. */}
+      <div className="flex h-12 shrink-0 items-center gap-1 border-b border-border px-2">
         <Tip label="Close (Esc)">
           <Button variant="ghost" size="icon" onClick={onClose} aria-label="Close preview">
             <X />
           </Button>
         </Tip>
-        <span className="ml-1 truncate text-[12px] text-faint">{label}</span>
-        <div className="ml-auto flex items-center gap-1">{toolbar}</div>
+        <span className="ml-1 shrink-0 truncate text-[12px] text-faint">{label}</span>
+        <div ref={setSlot} className="ml-auto flex min-w-0 items-center gap-0.5" />
+        {toolbar && <div className="flex items-center gap-1">{toolbar}</div>}
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto">{children}</div>
+      <PeekHeaderSlot.Provider value={slot}>
+        <div className="min-h-0 flex-1 overflow-y-auto">{children}</div>
+      </PeekHeaderSlot.Provider>
     </aside>
   );
 }

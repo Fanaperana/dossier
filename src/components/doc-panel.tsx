@@ -2,13 +2,15 @@ import { save } from '@tauri-apps/plugin-dialog';
 import {
   Building2, CalendarCheck, CalendarClock, Download, FilePen, FileText, NotebookPen, FolderOpen, History, Link2, Network, Globe, Hash, LoaderCircle, Plus, ScanText, Sparkles, Star, Tag, Trash2, UserRound, X,
 } from 'lucide-react';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useContext, useEffect, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { api, fileUrl, type DocDetail, type DocPatch } from '@/lib/api';
 import { GROUP_TONE, STATUS, iconByName } from '@/lib/meta';
 import { useApp } from '@/lib/store';
 import { useToast } from '@/lib/toast';
 import { bytes, cn, daysUntil, message, relative, untilText } from '@/lib/utils';
 import { invoke } from '@tauri-apps/api/core';
+import { PeekHeaderSlot } from './data-table';
 import { DocPreview } from './doc-preview';
 import { PdfPasswordButton } from './pdf-password';
 import { RelatedList, VersionList } from './related-list';
@@ -79,6 +81,8 @@ export function DocPanel({ id, onDeleted }: { id: string; onDeleted?(): void }) 
   const toast = useToast();
   const { doc, error, setDoc } = useDoc(id);
   const [tab, setTab] = useState<'preview' | 'text' | 'related' | 'versions'>('preview');
+  // In a side preview the actions go into its header (right side); elsewhere they stay above the title.
+  const headerSlot = useContext(PeekHeaderSlot);
   const [relatedCount, setRelatedCount] = useState(0);
   const [versionCount, setVersionCount] = useState(0);
   const [newField, setNewField] = useState<{ k: string; v: string } | null>(null);
@@ -160,8 +164,10 @@ export function DocPanel({ id, onDeleted }: { id: string; onDeleted?(): void }) 
               )}
             </div>
           </div>
-          {/* Actions sit on their own row above the title, so a long title keeps the full width. */}
-          <div className="order-first -mt-2 mb-1 flex w-full items-center justify-end gap-0.5">
+          {/* Actions go into the side preview's header; without one they sit on their own row above the title. */}
+          {(() => {
+            const actions = (
+          <>
             <Tip label={doc.starred ? 'Unstar' : 'Star'}>
               <Button variant="ghost" size="icon" aria-label="Star" onClick={() => void patch({ starred: !doc.starred })}>
                 <Star className={cn(doc.starred && 'fill-amber text-amber')} />
@@ -244,7 +250,10 @@ export function DocPanel({ id, onDeleted }: { id: string; onDeleted?(): void }) 
                 <Trash2 />
               </Button>
             </Tip>
-          </div>
+          </>
+            );
+            return headerSlot ? createPortal(actions, headerSlot) : <div className="order-first -mt-2 mb-1 flex w-full items-center justify-end gap-0.5">{actions}</div>;
+          })()}
         </div>
 
         {confirmDelete && (
