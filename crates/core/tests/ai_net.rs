@@ -19,9 +19,29 @@ fn server(reply: String) -> (u16, Arc<AtomicUsize>) {
     thread::spawn(move || {
         for mut s in l.incoming().flatten() {
             h.fetch_add(1, Ordering::SeqCst);
+            // Read the whole request (headers, then Content-Length bytes) before answering: closing
+            // a socket with unread data makes Windows reset the connection, which the client reports
+            // as "not running".
+            let mut req = Vec::new();
             let mut buf = [0u8; 8192];
-            let _ = s.read(&mut buf);
+            while let Ok(n) = s.read(&mut buf) {
+                if n == 0 {
+                    break;
+                }
+                req.extend_from_slice(&buf[..n]);
+                let text = String::from_utf8_lossy(&req);
+                if let Some(end) = text.find("\r\n\r\n") {
+                    let len = text[..end]
+                        .lines()
+                        .find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap_or(0)))
+                        .unwrap_or(0);
+                    if req.len() >= end + 4 + len {
+                        break;
+                    }
+                }
+            }
             let _ = s.write_all(reply.as_bytes());
+            let _ = s.flush();
         }
     });
     (port, hits)

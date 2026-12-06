@@ -811,7 +811,7 @@ mod tests {
 
     /// Conformance check of the model in `formal/models/src/session.rs` against the real code:
     /// unlock, Lock and the auto-lock decision run from three threads on one vault for many
-    /// rounds, while a checker, holding `transition` (so no transition is half done), asserts
+    /// rounds (until each path has run), while a checker, holding `transition` (so no transition is half done), asserts
     /// S1 (session and MCP handle are set together) and S4 (an unlocked vault has its in-use
     /// marker: an old teardown never removes the new session's lease). At the end the vault is
     /// locked, every teardown has finished and the marker is gone. Limits: it samples real
@@ -832,7 +832,12 @@ mod tests {
         let quiet: dossier_core::jobs::Notify = Arc::new(|_| {});
         std::thread::scope(|s| {
             s.spawn(|| {
-                for _ in 0..12 {
+                // At least 12 unlocks, and on until Lock and auto-lock have both fired (slow CI
+                // machines need more rounds), capped at one minute.
+                let start = Instant::now();
+                while unlocks.load(Ordering::SeqCst) < 12
+                    || ((locks.load(Ordering::SeqCst) == 0 || auto_locks.load(Ordering::SeqCst) == 0) && start.elapsed() < Duration::from_secs(60))
+                {
                     let v = Vault::unlock(&dir, pass).expect("unlock");
                     open_session_with(&st, v, quiet.clone()).expect("open session");
                     unlocks.fetch_add(1, Ordering::SeqCst);
@@ -880,7 +885,7 @@ mod tests {
         assert!(!marker.exists(), "the in-use marker outlived the lock");
         let (u, l, a, c) = (unlocks.into_inner(), locks.into_inner(), auto_locks.into_inner(), checks.into_inner());
         println!("unlocks {u}, locks {l}, auto-locks {a}, checks {c}");
-        assert!(u == 12 && l > 0 && a > 0 && c > 50, "the race did not exercise every path");
+        assert!(u >= 12 && l > 0 && a > 0 && c > 50, "the race did not exercise every path");
         let _ = std::fs::remove_dir_all(&root);
     }
 }
