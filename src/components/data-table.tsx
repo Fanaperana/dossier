@@ -23,7 +23,7 @@ export interface Group<T> {
   rows: T[];
 }
 
-function useWindowWidth() {
+export function useWindowWidth() {
   const [w, setW] = useState(window.innerWidth);
   useEffect(() => {
     const on = () => setW(window.innerWidth);

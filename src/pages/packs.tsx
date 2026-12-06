@@ -1,7 +1,7 @@
 import { save } from '@tauri-apps/plugin-dialog';
-import { ChevronsUpDown, CircleCheck, FileArchive, FileText, Package, Pencil, Plus, StickyNote, TriangleAlert, UserRound, X } from 'lucide-react';
+import { ChevronsUpDown, CircleCheck, PanelLeftClose, PanelLeftOpen, FileArchive, FileText, Package, Pencil, Plus, StickyNote, TriangleAlert, UserRound, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { PeekPanel, useListKeys } from '@/components/data-table';
+import { PeekPanel, useListKeys, useWindowWidth } from '@/components/data-table';
 import { DocPanel } from '@/components/doc-panel';
 import { DocHover } from '@/components/hover-preview';
 import { ITEM_STATE, PackIcon, itemSummary } from '@/components/pack-bits';
@@ -82,7 +82,19 @@ export function PacksPage({ initial }: { initial?: string }) {
     }
   };
 
-  const narrow = !!peek;
+  // The pack list shrinks to icons only when it does not fit: next to the app sidebar (248), the
+  // list (256), the checklist (at least 520) and the preview (its saved width). Or when you collapse it.
+  const winW = useWindowWidth();
+  const [collapsed, setCollapsed] = useState(() => localStorage.getItem('dossier-packs-collapsed') === '1');
+  const toggleCollapsed = () => {
+    localStorage.setItem('dossier-packs-collapsed', collapsed ? '0' : '1');
+    setCollapsed(!collapsed);
+  };
+  const peekW = Math.max(340, Math.min(Number(localStorage.getItem('dossier-peek-width')) || 560, winW - 248 - 440));
+  const fits = winW - 248 - 256 - peekW >= 400;
+  const narrow = collapsed || (!!peek && !fits);
+  // With a preview open the checklist is narrower: documents go under their item.
+  const stacked = !!peek;
   const exportable = !!check && check.items.some((i) => i.chosen_all.length > 0);
 
   return (
@@ -90,9 +102,16 @@ export function PacksPage({ initial }: { initial?: string }) {
       <aside className={cn('flex shrink-0 flex-col border-r border-border transition-[width]', narrow ? 'w-[52px]' : 'w-64')}>
         <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-2.5">
           {!narrow && <h1 className="flex-1 pl-1.5 font-heading text-[14px] font-bold">Packs</h1>}
-          <Tip label="New pack">
-            <Button variant="ghost" size="icon" aria-label="New pack" onClick={() => go({ name: 'pack-edit' })}>
-              <Plus />
+          {!narrow && (
+            <Tip label="New pack">
+              <Button variant="ghost" size="icon" aria-label="New pack" onClick={() => go({ name: 'pack-edit' })}>
+                <Plus />
+              </Button>
+            </Tip>
+          )}
+          <Tip label={narrow ? (collapsed ? 'Show the pack list' : 'The window is too narrow for the list and the preview') : 'Collapse the pack list'} side="right">
+            <Button variant="ghost" size="icon" aria-label={narrow ? 'Show the pack list' : 'Collapse the pack list'} onClick={() => (collapsed || !narrow ? toggleCollapsed() : setPeek(undefined))}>
+              {narrow ? <PanelLeftOpen /> : <PanelLeftClose />}
             </Button>
           </Tip>
         </header>
@@ -161,7 +180,7 @@ export function PacksPage({ initial }: { initial?: string }) {
 
             <div className="mt-4 overflow-hidden rounded-lg border border-border">
               {check.items.map((i) => (
-                <ItemRow key={i.item.id} check={i} stacked={narrow} peek={peek} onPick={(doc) => void pick(i.item.id, doc)} onOpen={setPeek} />
+                <ItemRow key={i.item.id} check={i} stacked={stacked} peek={peek} onPick={(doc) => void pick(i.item.id, doc)} onOpen={setPeek} />
               ))}
               {check.items.length === 0 && <div className="p-6 text-center text-[13px] text-muted-foreground">This pack has no items. Edit it to add some.</div>}
             </div>
@@ -213,7 +232,7 @@ function ItemRow({ check: i, stacked, peek, onPick, onOpen }: { check: ItemCheck
       </div>
       <div className={cn('shrink-0 space-y-1', stacked ? 'pl-7' : 'w-[42%] max-w-[300px]')}>
         {i.chosen_all.map((d, n) => (
-          <DocChip key={d.id} doc={d} active={peek === d.id} onOpen={() => onOpen(d.id)}>
+          <DocChip key={d.id} doc={d} active={peek === d.id} stacked={stacked} onOpen={() => onOpen(d.id)}>
             {n === 0 && i.options.length > 1 && (
               <span className="relative flex size-6 shrink-0 items-center justify-center rounded text-faint hover:bg-hover hover:text-foreground" title="Choose another document">
                 <ChevronsUpDown className="size-3.5" />
@@ -245,14 +264,16 @@ function ItemRow({ check: i, stacked, peek, onPick, onOpen }: { check: ItemCheck
   );
 }
 
-function DocChip({ doc: d, active, onOpen, children }: { doc: DocSummary; active: boolean; onOpen(): void; children?: React.ReactNode }) {
+function DocChip({ doc: d, active, stacked = false, onOpen, children }: { doc: DocSummary; active: boolean; stacked?: boolean; onOpen(): void; children?: React.ReactNode }) {
   const { type } = useApp();
   const t = type(d.doc_type);
   const Icon = iconByName(t?.icon);
   return (
     <div data-doc={d.id} className={cn('flex items-center gap-2 rounded-md border px-2 py-1.5', active ? 'border-signal/50 bg-signal-soft' : 'border-border bg-card')}>
       <Icon className={cn('size-4 shrink-0', toneText[GROUP_TONE[t?.group ?? 'Other'] ?? 'gray'])} />
-      <DocHover id={d.id} doc={d} side="left">
+      {/* Beside the chip when there is room; under it when the preview is open (the chip is then full
+          width and "left" would put the card far from it). Never for the document already previewed. */}
+      <DocHover id={d.id} doc={d} side={stacked ? 'bottom' : 'left'} disabled={active}>
         <button onClick={onOpen} aria-pressed={active} className="min-w-0 flex-1 text-left" title="Show in the preview">
           <div className="truncate text-[12.5px] font-medium hover:underline">{d.title}</div>
           <div className="truncate text-[11.5px] text-faint">{d.expiry_date ? `expires ${day(d.expiry_date)}` : d.issue_date ? `issued ${day(d.issue_date)}` : t?.label}</div>

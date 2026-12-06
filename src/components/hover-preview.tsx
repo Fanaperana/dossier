@@ -10,16 +10,21 @@ import { Pill, TagPill, toneText } from './ui';
 const cardClass = 'z-50 w-[320px] overflow-hidden rounded-lg border border-border bg-popover text-[12.5px] shadow-xl animate-in fade-in zoom-in-95';
 
 /** Wrap anything that names a document: hovering shows its picture and key facts. */
-export function DocHover({ id, doc, children, side = 'right' }: { id: string; doc?: DocSummary; children: ReactNode; side?: 'top' | 'right' | 'bottom' | 'left' }) {
+/** When the last click on any hover target happened: a click opens something, and the layout that
+ *  follows (a side preview sliding in) must not pop a hover card under the still pointer. */
+let lastClick = 0;
+
+export function DocHover({ id, doc, children, side = 'right', disabled = false }: { id: string; doc?: DocSummary; children: ReactNode; side?: 'top' | 'right' | 'bottom' | 'left'; disabled?: boolean }) {
   const [open, setOpen] = useState(false);
   const clicked = useRef(false);
   return (
-    <HoverCard.Root openDelay={450} closeDelay={80} open={open} onOpenChange={(o) => setOpen(o && !clicked.current)}>
+    <HoverCard.Root openDelay={450} closeDelay={80} open={open && !disabled} onOpenChange={(o) => setOpen(o && !disabled && !clicked.current && Date.now() - lastClick > 1200)}>
       {/* A click means "open it": close the card, and keep it closed until the pointer leaves. */}
       <HoverCard.Trigger
         asChild
         onPointerDown={() => {
           clicked.current = true;
+          lastClick = Date.now();
           setOpen(false);
         }}
         onPointerLeave={() => (clicked.current = false)}
