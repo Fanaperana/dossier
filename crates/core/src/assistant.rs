@@ -238,11 +238,11 @@ fn run_tool(vault: &Vault, name: &str, a: &Value, docs: &mut Vec<String>, pages:
         "check_pack" => {
             let c = crate::packs::check(vault, &s("pack_id").unwrap_or_default(), None)?;
             for i in &c.items {
-                if let Some(d) = &i.chosen {
+                for d in &i.chosen_all {
                     remember(docs, &d.id);
                 }
             }
-            Ok(json!({ "pack": c.pack.name, "ready": c.ready, "items": c.items.iter().map(|i| json!({ "item": i.item.label, "optional": i.item.optional, "state": i.state, "problem": i.problem, "document": i.chosen.as_ref().map(|d| d.title.clone()) })).collect::<Vec<_>>() }))
+            Ok(json!({ "pack": c.pack.name, "ready": c.ready, "items": c.items.iter().map(|i| json!({ "item": i.item.label, "optional": i.item.optional, "state": i.state, "problem": i.problem, "documents": i.chosen_all.iter().map(|d| d.title.clone()).collect::<Vec<_>>() })).collect::<Vec<_>>() }))
         }
         _ => Err(Error::Invalid(format!("unknown tool {name}"))),
     }

@@ -201,6 +201,12 @@ const MIGRATIONS: &[&str] = &[
         deleted_at TEXT NOT NULL
     );
     "#,
+    // 4: a pack's person (only their documents count), icon and colour
+    r#"
+    ALTER TABLE packs ADD COLUMN holder TEXT;
+    ALTER TABLE packs ADD COLUMN icon TEXT NOT NULL DEFAULT '';
+    ALTER TABLE packs ADD COLUMN tone TEXT NOT NULL DEFAULT '';
+    "#,
 ];
 
 fn migrate(conn: &Connection) -> Result<()> {

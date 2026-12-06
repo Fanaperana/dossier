@@ -246,7 +246,7 @@ fn call(vault: &Vault, scope: &Scope, actor: &Actor, name: &str, a: &Value) -> R
         }
         "check_pack" => {
             let c = dossier_core::packs::check(vault, arg(a, "pack_id").unwrap_or_default(), Some(scope)).map_err(msg)?;
-            let items: Vec<Value> = c.items.iter().map(|i| json!({ "item": i.item.label, "optional": i.item.optional, "state": i.state, "problem": i.problem, "document": i.chosen.as_ref().map(brief) })).collect();
+            let items: Vec<Value> = c.items.iter().map(|i| json!({ "item": i.item.label, "optional": i.item.optional, "count": i.item.count, "state": i.state, "problem": i.problem, "note": i.item.note, "documents": i.chosen_all.iter().map(brief).collect::<Vec<_>>() })).collect();
             Ok(text(json!({ "pack": c.pack.name, "ready": c.ready, "have": c.have, "need": c.need, "items": items })))
         }
         "read_document_text" if scope.read_files => {

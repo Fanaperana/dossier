@@ -11,6 +11,8 @@ export type Route =
   | { name: 'inbox' }
   | { name: 'sources' }
   | { name: 'packs'; id?: string }
+  /** The pack editor; no id: a new pack. */
+  | { name: 'pack-edit'; id?: string }
   | { name: 'delegation' }
   | { name: 'settings' }
   | { name: 'activity' }
