@@ -18,10 +18,8 @@ With a tag filter, pages with the same tag show above the table (**Pages:**).
 Click a section name in the sidebar (**Status**, **Types**, **Countries**, **Tags**, **Pages**) to fold it.
 
 ![All documents as a table](img/docs-table.png)
-<!-- shot: [Personal] Personal vault, All documents, table view, no preview open, Group by "No groups", sorted by Added (default). Light, 1280x800. -->
 
 ![All documents as a table in dark mode](img/docs-table-dark.png)
-<!-- shot: [Personal] Same as docs-table.png but dark theme (sidebar moon button). Dark, 1280x800. -->
 
 ## The table
 
@@ -47,7 +45,6 @@ While you search, the list is sorted by best match until you click a column.
 **Group**: choose **By type**, **By country** or **By status** in the group box. Click a group name to fold it.
 
 ![The table grouped by status](img/docs-grouped.png)
-<!-- shot: [Personal] Personal vault, All documents, table, group box set to "By status" (groups Expiring / Valid / No expiry / Expired). No preview. Light, 1280x800. -->
 
 ## Cards
 
@@ -55,7 +52,6 @@ Click the **Cards** button (four squares) next to the group box. Each document s
 type, country and a status icon. Dossier remembers your choice next time.
 
 ![All documents as cards](img/docs-cards.png)
-<!-- shot: [Personal] Personal vault, All documents, Cards view, no preview. Light, 1280x800. -->
 
 The cards view works like the table: `J` / `K` move the preview, `X` ticks the document in the preview, and `Enter`
 on a card (or a click) opens its preview. Point at a card to see its tick box in the top left corner; a ticked card
@@ -66,7 +62,6 @@ keeps it shown. The header then shows **N selected** with **One PDF** and **Zip*
 Click a row or a card. The document opens in a panel on the right, with its facts on top and the file below.
 
 ![A Thai ID card open in the side preview](img/docs-preview.png)
-<!-- shot: [Personal] Personal vault, All documents table. Click the Thai national ID card row so the side preview shows its facts and the card picture. Light, 1280x800. -->
 
 - Press `J` / `K` (or `↓` / `↑`) to move to the next or previous document.
 - Press `Esc` or click the **x** at the top left of the panel to close it.
@@ -81,7 +76,6 @@ number, a short summary and tags. This works in tables, cards, Home, packs, page
 Click the name to open the document; the card closes.
 
 ![A hover card over a passport name](img/docs-hover.png)
-<!-- shot: [Personal] Personal vault, All documents table, no preview. Move the pointer over the name of the valid US passport and wait 1 s so its hover card shows (picture, Passport, United States, expiry, holder Jane Marie Sample, number). Light, 1280x800. -->
 
 ## The document panel
 
@@ -114,7 +108,6 @@ Under the title:
 ### Properties
 
 ![The properties of a document](img/docs-properties.png)
-<!-- shot: [Personal] Personal vault, side preview of the US driver's licence. Scroll the panel so Type, Country, Holder, Number, Issuer, Issued, Expires, Tags, any extra property and "Add a property" are visible. Click "Add a property" so the Name / Value inputs show (leave them empty). Light, 1280x800. -->
 
 Click a value to change it. `Enter` or a click elsewhere saves; `Esc` puts the old value back.
 
@@ -150,7 +143,7 @@ Under the notes, a grey line shows the file name, size, number of pages, when it
 ### Tags
 
 1. Click in **Tags** and type a tag. Matching tags you already use show in a list.
-2. Press `Enter` or `,` to add it. Use `↓` / `↑` to pick from the list.
+2. Press `Enter` or `,` to add it. If the list shows tags that match, `Enter` adds the highlighted one (for example `tax` becomes `tax-2025`); use `↓` / `↑` to pick another, or press `Shift Enter` to add exactly what you typed.
 3. To remove a tag, click its **x**, or press `Backspace` in the empty box to remove the last one.
 
 Tags are written in lower case, with `-` between words: *Test Tag* becomes `test-tag`, and `#tax` becomes `tax`.
@@ -175,7 +168,6 @@ The same tags connect documents and pages. See [Related](#related).
 Click an item to open it. If nothing is related, you see **Nothing related yet**.
 
 ![The Related tab of a passport](img/docs-related.png)
-<!-- shot: [Personal] Personal vault, side preview of the valid US passport, Related tab open (shows the old passport and other Jane Marie Sample documents with "same holder", and any page that mentions it). Light, 1280x800. -->
 
 ### Versions
 
@@ -189,8 +181,7 @@ note, its size and its age.
   first in the same line: *Delete every earlier version? They cannot be restored.* Use it after a redaction, so the
   unredacted file is gone from the vault. Message: *Older versions deleted.*
 
-![The Versions tab of an edited W-2](img/docs-versions.png)
-<!-- shot: [Personal] Personal vault, side preview of a document with at least one version (W-2 2025 Acme if it has one; else open the W-2 in the PDF editor, add a text box, Save, Back). Versions tab open. Light, 1280x800. -->
+![The Versions tab of an edited visa form](img/docs-versions.png)
 
 ### Password-protected PDFs
 
@@ -220,7 +211,6 @@ Message: *Copied a link to "…".* Paste it into a page to get a link chip.
 4. A message says how many files and pages were exported, and lists any file that was skipped and why.
 
 ![Two documents ticked, with One PDF and Zip](img/docs-export.png)
-<!-- shot: [Personal] Personal vault, All documents table, no preview. Tick two rows (passport and utility bill). The header shows "2 selected", One PDF, Zip. Light, 1280x800. -->
 
 Warning: Exports are decrypted copies. Delete them when you no longer need them.
 

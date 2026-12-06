@@ -42,7 +42,6 @@ You can do this now or later. Chapter 13 has the details.
 The first time you start Dossier, you see **Create a vault**.
 
 ![The Create a vault screen with the name Personal and a strong passphrase](img/create-vault.png)
-<!-- shot: [Lock] Lock screen of the test app. Click **New vault** (it opens "Create a vault"). Keep the name Personal. Replace the Folder with the full path of tmp/test-vaults/preview (the suggested one holds the Windows user name). Type `orange river quiet lamp` in Passphrase so the meter shows 4 green bars and "Strong". Leave "Passphrase again" empty. Do not click Create. Light theme, 1280x800. -->
 
 1. In **Name**, keep **Personal** or type another name, for example **Family**.
    One vault per area of life works well.
@@ -64,13 +63,12 @@ Use the vault on one PC at a time. See [chapter 2](02-lock-unlock-and-recovery.m
 ## Save your recovery key
 
 ![The recovery key screen with Copy, Print and the confirmation box](img/recovery-key.png)
-<!-- shot: [Shots] Lock screen → New vault. Name: Shots. Folder: tmp/test-vaults/shots (full path). Passphrase `shots vault test pass` in both fields. Click Create encrypted vault. Capture the "Your recovery key" screen with the box NOT ticked (Open my vault is grey). Write the key into tmp/test-vaults/keys.txt as "Shots: <key>" for later shots. Light, 1280x800. -->
 
 The recovery key looks like `AB12-CD34-EF56-GH78-JK90-MN12-PQ34-RS56` (eight groups of four letters and digits). It is shown **only now**.
 
 1. Write the key on paper, or click **Print** to print it.
 2. Keep the paper somewhere safe, away from the PC.
-3. Tick **I wrote it down or printed it. I understand it is shown only now.** The **Open my vault** button turns blue.
+3. Tick **I wrote it down or printed it. I understand it is shown only now.** The **Open my vault** button turns from pale to solid red.
 4. Click **Open my vault**. You see Home.
 
 If you click **Copy**, the button says **Copied** and a note appears under it:
@@ -88,7 +86,6 @@ makers of Dossier.
 ## Home on an empty vault
 
 ![Home of an empty vault with the three Get started steps](img/home-empty.png)
-<!-- shot: [Empty] Unlock the Empty vault (passphrase `empty vault test pass`). Home screen with "Get started" steps 1 to 3. Light, 1280x800. -->
 
 A new vault shows **Get started** with three steps:
 
@@ -103,10 +100,8 @@ A green tick replaces the number when a step is done. Under the steps, **add fil
 Once the vault holds documents, Home shows what needs you. Click **Home** in the sidebar to come back here.
 
 ![Home of a vault with documents](img/home.png)
-<!-- shot: [Personal] Personal vault, Home (after unlock). Search box, the four counters, Needs attention, Packs and Recently added visible. If the amber backup reminder shows, keep it. Light, 1280x800. -->
 
 ![Home in dark mode](img/home-dark.png)
-<!-- shot: [Personal] Same as home.png in dark theme (moon button at the bottom of the sidebar). Dark, 1280x800. -->
 
 - **The search box**: type and press `Enter` ([chapter 6](06-search-and-ask.md)).
 - **Four counters**: **Documents**, **Waiting in the Inbox**, **Expire within 90 days** and **Expired**. Click one to

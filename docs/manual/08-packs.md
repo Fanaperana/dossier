@@ -6,11 +6,9 @@ zip.
 
 Click **Packs** in the sidebar. The list of packs is on the left. Click a pack to check it.
 
-![The Visa application pack with ready, too old and missing lines](img/packs-visa.png)
-<!-- shot: [Personal] Personal vault, Packs, click "Visa application". Summary card, the bars, One PDF / Zip, and all item rows visible. Light, 1280x800. -->
+![The Visa application pack, ready to send, with two optional lines missing](img/packs-visa.png)
 
 ![The same pack in dark mode](img/packs-visa-dark.png)
-<!-- shot: [Personal] Same as packs-visa.png in dark theme. Dark, 1280x800. -->
 
 ## Built-in packs
 
@@ -107,7 +105,6 @@ Note: In **One PDF**, Word and Excel files become plain text pages and password-
 5. Click **Save**. The pack is checked again.
 
 ![The pack editor](img/packs-editor.png)
-<!-- shot: [Personal] Personal vault, Packs → Visa application → Edit. The dialog "Edit Visa application" with the first two items visible. Do not save. Light, 1280x800 (or taller if the dialog is cut). -->
 
 **Save** is grey while the pack has no name or a line has no name.
 

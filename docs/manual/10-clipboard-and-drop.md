@@ -17,7 +17,6 @@ You can also press `Ctrl K` and choose **Paste from clipboard…**. The first ti
 ## Paste a file or a screenshot
 
 ![Add from the clipboard: a pasted screenshot](img/paste-image.png)
-<!-- shot: [Personal] Personal vault, Home. Copy a small PNG of a fake card (for example a crop of tmp/fixtures/Pictures/Phone/IMG_20250902_183011.jpg) to the clipboard, click an empty area of the window and press Ctrl V (or dispatch a paste event with that PNG). The dialog "Add from the clipboard" with the picture, the file line "Pasted <date>.png", Title and Tags. Do not click Add to vault; Cancel after. Light, 1280x800. -->
 
 1. Copy a file in Explorer, or take a screenshot (for example with `Win Shift S`).
 2. In Dossier, click an empty spot and press `Ctrl V`. The window **Add from the clipboard** opens with a preview and the
@@ -30,7 +29,6 @@ If the same file is already in the vault, the existing document opens instead.
 ## Paste text
 
 ![Paste into Dossier: text with three choices](img/paste-text.png)
-<!-- shot: [Personal] Personal vault, Home. Put this text on the clipboard: "Packing list for the Bangkok trip\n- passport\n- visa printout\n- hotel booking" and press Ctrl V outside any field (or dispatch window event 'dossier:paste' with {kind:'text', text:…}). Wait until the AI suggestion arrives ("AI pick" pill). Do not create; Cancel after. Light, 1280x800. -->
 
 1. Copy some text (an email, a note, an address).
 2. In Dossier, press `Ctrl V` outside a text field. The window **Paste into Dossier** opens with the text.
@@ -52,7 +50,6 @@ If the text is a single Dossier link (`[[file:…|Title]]` or `[[page:…|Title]
 window **Dossier link** shows its title and an **Open** button. Click **Open** to go to the document or page.
 
 ![The Dossier link window](img/paste-link.png)
-<!-- shot: [Personal] Personal vault, Home. Open any document's preview, click Copy link, close the preview, click an empty area and press Ctrl V. The small "Dossier link" dialog with the title and Open. Light, 1280x800. -->
 
 ## Drag and drop
 

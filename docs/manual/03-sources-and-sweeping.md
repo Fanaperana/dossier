@@ -9,8 +9,7 @@ vault only when you add it.
 Click **Sources** in the sidebar. The page has three parts: the status card, **Your sources** and
 **Suggested places**.
 
-![The Sources page with two sources and suggested places](img/sources.png)
-<!-- shot: [Personal] Sources page of the Personal vault (tmp/fixtures is a source; it says "13 files · swept …"). Idle state: the card says "Up to date". Suggested places visible below. Light, 1280x800. -->
+![The Sources page with two sources](img/sources.png)
 
 ## Add a source
 
@@ -40,10 +39,9 @@ Dossier refuses some places:
    - **The local AI is reading**, with the file name
    - **Indexing for search**
    - **Up to date**, with *N to review · N added · N skipped as not documents*
-3. When files wait for you, a blue **Review N** button appears. Click it to open the Inbox.
+3. When files wait for you, a red **Review N** button appears. Click it to open the Inbox.
 
 ![A sweep in progress: the local AI is reading a file](img/sources-sweeping.png)
-<!-- shot: [Shots] In the Shots vault: Sources → add the source tmp/fixtures (folder dialog: scripts/dialog.ps1, or apply add_source). Click Sweep now and capture while the card says "The local AI is reading" with a file name and "N waiting", and the Pause button shows. The sidebar's status card at the bottom left should be visible too. Light, 1280x800. -->
 
 **Sweep now** is grey when you have no sources, or while a sweep is already looking for files.
 

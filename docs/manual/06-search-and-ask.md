@@ -34,19 +34,16 @@ Results update a moment after you stop typing. Matching words are highlighted in
 The search works inside the current filter. For example, under **Expired** it searches only expired documents.
 
 ![Search for proof of address](img/search-proof-of-address.png)
-<!-- shot: [Personal] Personal vault, All documents, type `proof of address` in the search box and wait 1 s. Results with the utility bill (PG&E) first. No preview. Light, 1280x800. -->
 
 ## The command palette
 
 Press `Ctrl K` (`⌘K` on a Mac), or click **Search** at the top of the sidebar. Press `Ctrl K` again or `Esc` to close it.
 
 ![The command palette with recent documents and commands](img/palette.png)
-<!-- shot: [Personal] Personal vault, Home. Press Ctrl K. Palette open with an empty input: "Recent documents", then the commands list. Light, 1280x800. -->
 
-With nothing typed, it lists **Recent documents** and all commands. Type to search:
+With nothing typed, it lists **Recent documents**, your **Pages** and all commands. Type to search:
 
 ![The command palette while searching for passport](img/palette-search.png)
-<!-- shot: [Personal] Personal vault, Ctrl K, type `passport`. Shows the Documents group with both passports, "See all results for “passport”", then "Ask Dossier: passport". Light, 1280x800. -->
 
 - **Documents**: matching documents. Choose one to open it in the side preview.
 - **See all results for “…”**: opens the full result list.
@@ -79,14 +76,12 @@ your vault with its own tools (search, lists, expiring documents, document facts
 the documents it used. Nothing leaves your PC. Ask Dossier needs the local AI ([chapter 13](13-settings.md#local-ai)).
 
 ![Ask Dossier before the first question](img/ask-empty.png)
-<!-- shot: [Personal] Personal vault, click Ask Dossier in the sidebar. The empty state "What do you need?" with the five example chips. Light, 1280x800. -->
 
 1. Click **Ask Dossier** in the sidebar (or press `Ctrl K`, type your question, and choose **Ask Dossier: …**).
 2. Click one of the examples, or type your question in *Ask about your documents…* and press `Enter`.
 3. You see *Looking through your vault…*, then the answer.
 
 ![An answer about the passport expiry, with document cards](img/ask-answer.png)
-<!-- shot: [Personal] Personal vault, Ask Dossier, click the example "When does my passport expire?" and wait for the answer (needs Ollama with qwen3:8b). Shows the answer, the document cards and the "1 search · 2.6 s" line with Save as page. Light, 1280x800. -->
 
 An answer has:
 

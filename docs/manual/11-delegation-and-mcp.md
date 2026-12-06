@@ -9,14 +9,12 @@ Dossier talks to agents over **MCP** (Model Context Protocol). The MCP server li
 
 Click **Delegation** in the sidebar.
 
-![The Delegation page with three tokens and agent activity](img/delegation.png)
-<!-- shot: [Personal] Personal vault, Delegation page: the green "MCP server is on" card with the URL, the token list (at least one live token with tag pills, one Revoked and, if present, one Expired), and Agent activity below. Light, 1280x800. -->
+![The Delegation page with a live token, revoked tokens and agent activity](img/delegation.png)
 
 With no tokens yet, the list explains: *No tokens yet. A token lets an agent (for example Claude) search and read only
 the documents you allow, for example only #tax for your accountant's assistant.*
 
 ![Delegation before the first token](img/delegation-empty.png)
-<!-- shot: [Empty] Empty vault, Delegation page: MCP card, "No tokens yet…" box and "No agent has used the vault yet." Light, 1280x800. -->
 
 ## The MCP server card
 
@@ -34,7 +32,7 @@ The card at the top says one of:
 1. Click **New access token**. The window **New access token** opens:
    *Choose what the agent can see. Documents outside this scope do not exist for it.*
 2. **Who is it for**: a name you will recognise, for example *Claude – tax season*.
-3. **Only documents with one of these tags**: type tags such as `tax`. Leave empty for no tag limit.
+3. **Only documents with one of these tags**: type tags such as `tax`. Leave empty for no tag limit. `Enter` adds the highlighted suggestion if one shows; `Shift Enter` adds exactly what you typed.
 4. **Only these types**: pick types (hold `Ctrl` to pick several). Leave empty for no type limit.
 5. **Read the files and their full text**:
    - Off (the default): **facts only**. The agent sees the type, dates, holder, number and tags. It cannot read the
@@ -49,12 +47,10 @@ With no tag and no type limit, an amber line warns: *No tag or type limit: the a
 When you set both tags and types, a document must match both: one of the tags **and** one of the types.
 
 ![The New access token window](img/delegation-new-token.png)
-<!-- shot: [Personal] Personal vault, Delegation → New access token. Name "Claude – tax season", tag `tax` added, no type, both switches off, no expiry. Do not create. Light, 1280x800. -->
 
 ## Copy the token (shown only once)
 
 ![The token window with the setup snippets](img/delegation-token-created.png)
-<!-- shot: [Shots] Shots vault (so no real-looking vault gets a token), Delegation → New access token, name "Test agent", tag `passport`, Create token. Capture "Token for Test agent" with the Token, Claude Code and JSON blocks. Click Done after. Light, 1280x800 (taller if cut). -->
 
 The window **Token for …** says *Copy it now. It is shown only once; Dossier keeps only a hash.* It has three blocks,
 each with a **Copy** button:

@@ -3,10 +3,9 @@
 The Inbox holds every file a sweep found. Nothing goes into the vault until you say yes. One key per file:
 `A` adds it, `I` ignores it.
 
-Click **Inbox** in the sidebar. A blue number next to it shows how many files wait for you.
+Click **Inbox** in the sidebar. A red number next to it shows how many files wait for you.
 
 ![The Inbox, To review tab, with the preview of a passport open](img/inbox-review.png)
-<!-- shot: [Shots] Shots vault after the sweep of tmp/fixtures has finished (the card says Up to date). Inbox, To review tab. Click the passport row (IMG_20240311_101532 / "Passport … Jane Marie Sample") so the preview panel shows its facts and the picture. Light, 1280x800. -->
 
 ## The tabs
 
@@ -72,7 +71,6 @@ A PDF that opens only with a password goes to **Errors** with the reason *this P
 an **Enter password…** button.
 
 ![The Open a protected PDF dialog from the Errors tab](img/inbox-pdf-password.png)
-<!-- shot: [Shots] In the Shots vault, add the source tmp/edge/n-src and sweep. Inbox → Errors tab: the row locked-statement.pdf shows "Enter password…". Click it so the dialog "Open a protected PDF" shows with an empty password field. Light, 1280x800. -->
 
 1. Click **Enter password…**. The dialog **Open a protected PDF** opens.
 2. Type the password of the PDF and click **Open**.
@@ -94,7 +92,6 @@ by hand.* While files are still being read, it says **Reading files…** and the
 **3 files to read**.
 
 ![The Inbox when everything is reviewed](img/inbox-empty.png)
-<!-- shot: [Personal] Personal vault, Inbox, To review tab with nothing pending: "Nothing to review". No preview open. Light, 1280x800. -->
 
 ## After you add a file
 

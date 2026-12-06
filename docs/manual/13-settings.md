@@ -5,7 +5,6 @@ Click **Settings** in the sidebar. The page has these cards, top to bottom: **Lo
 and **This vault**. Changes save at once; there is no Save button.
 
 ![Settings: the Local AI card](img/settings-ai.png)
-<!-- shot: [Personal] Personal vault, Settings, top of the page: the Local AI card with the switch on, the address, the three models showing green "installed", and "Ollama is running with N models." Light, 1280x800. -->
 
 ## Local AI
 
@@ -78,7 +77,6 @@ steps above are not shown.
 ## Security
 
 ![Settings: the Security card with the data-key box ticked](img/settings-security.png)
-<!-- shot: [Personal] Personal vault, Settings, Security card: Lock after = 15 minutes, the three passphrase fields empty, and the box "Also replace the data key…" ticked so the long explanation shows. Do NOT click Change. Light, 1280x800. -->
 
 ### Lock after
 
@@ -102,7 +100,7 @@ a synced folder's history) still opens with the old passphrase, and so does its 
 Do this if someone may know your old passphrase or has seen your recovery key.
 
 1. Fill in the three passphrase fields as above.
-2. Tick **Also replace the data key**. The text explains: *Every file is encrypted again, you get a new recovery key, the
+2. Tick **Also replace the data key**. Its label explains: *Every file is encrypted again, you get a new recovery key, the
    old one stops working, and access tokens are revoked. It takes about as long as a backup; the vault closes and
    reopens.*
 3. Click **Change**. Wait: the vault closes, every file is encrypted again, and the vault opens again.
@@ -154,4 +152,3 @@ encrypted. Columns: **When**, **Who** (*you*, *dossier* for automatic work, or *
 **Details**. An empty vault shows *Nothing yet. Changes, exports and agent requests show up here.*
 
 ![The Activity page](img/activity.png)
-<!-- shot: [Personal] Personal vault, Activity page (sidebar). Rows from you, dossier and an agent if any. Light, 1280x800. -->

@@ -13,7 +13,6 @@ Each file inside has a checksum, so a damaged copy is refused instead of restore
 4. A message says, for example, *Backup saved: 30 files, 1.4 MB, in 0.1 s.* and the path.
 
 ![The Backup and new computer card in Settings](img/settings-backup.png)
-<!-- shot: [Personal] Personal vault, Settings, scroll to the card "Backup and new computer" (Last backup …, Create backup…, the four numbered steps). Light, 1280x800. -->
 
 Keep the backup on a USB drive or in cloud storage, away from this PC.
 
@@ -24,7 +23,6 @@ If the vault has documents and the last backup is more than a month old (or ther
 old.*) with a **Create backup…** button. It goes away after a backup.
 
 ![The backup reminder on Home](img/home-backup-reminder.png)
-<!-- shot: [Family] Family vault (passphrase `green field tall door`), Home, if it shows the amber backup reminder (it does when Family was never backed up). Do not click Create backup. Light, 1280x800. If no reminder shows, skip this shot. -->
 
 ## Move to a new PC
 
@@ -41,7 +39,6 @@ old.*) with a **Create backup…** button. It goes away after a backup.
 ## Restore a backup
 
 ![Restore a backup, before a file is chosen](img/restore-start.png)
-<!-- shot: [Lock] Lock screen, click "Restore a backup…". The "Restore a backup" card with "Choose backup file…" and Back. Light, 1280x800. -->
 
 1. On the lock screen, click **Restore a backup…**. You see **Restore a backup**:
    *Moving to a new computer? Choose the .dossier file you made on the old one.*
@@ -54,7 +51,6 @@ old.*) with a **Create backup…** button. It goes away after a backup.
 6. Type your passphrase (or use **Forgot it? Use the recovery key**) and click **Unlock**.
 
 ![A backup file checked and ready to restore](img/restore-ready.png)
-<!-- shot: [Lock] Lock screen → Restore a backup… → Choose backup file… → pick tmp/Personal-backup.dossier (native dialog: use scripts/dialog.ps1 -Title "Choose a Dossier backup"). Replace the "Restore into" field with the full path of tmp/test-vaults/restore-preview (the suggested one holds the Windows user name). Capture the card with vault name, counts, date, path and the "Restore into" field. Do NOT click Restore. Click Back after. Light, 1280x800. If the native dialog cannot be driven, skip this shot. -->
 
 Click **Back** to leave without restoring.
 

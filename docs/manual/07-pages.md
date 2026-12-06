@@ -14,7 +14,6 @@ parts of it for you.
 A new page is called *Untitled* and opens at once.
 
 ![The Pages list with a row of tags](img/pages-list.png)
-<!-- shot: [Personal] Personal vault, Pages list (sidebar Pages). Shows the page cards and the "Tags:" row. Light, 1280x800. -->
 
 In the list, each card shows the icon, title, a star if starred, the start of the text, up to three tags and when it was
 edited. Rest the mouse on a card to see more. The **Tags:** row above the cards filters the list: click a tag to see
@@ -23,10 +22,8 @@ edited. Rest the mouse on a card to see more. The **Tags:** row above the cards 
 ## The page screen
 
 ![A page with linked documents and the side panel](img/page-editor.png)
-<!-- shot: [Personal] Personal vault, open the page "Visa notes" (or any page with [[ links to documents, a checklist and tags). Edit mode, side panel "Links and related" open, cursor not on a link so chips show. Light, 1280x800. -->
 
 ![The same page in dark mode](img/page-editor-dark.png)
-<!-- shot: [Personal] Same as page-editor.png in dark theme. Dark, 1280x800. -->
 
 At the top:
 
@@ -60,10 +57,9 @@ The marks hide when the cursor is elsewhere.
 ### The / menu
 
 Type `/` at the start of a line or after a space. A menu of blocks opens. Type to filter (`/che` shows **Checklist**),
-then press `Enter` or click.
+then press `Enter` or click. The menu lists the items in alphabetical order; scroll it to see them all.
 
 ![The slash menu](img/page-slash-menu.png)
-<!-- shot: [Personal] Personal vault, a page in edit mode. Click at the end of the text, press Enter, type `/` so the block menu shows all items (Heading 1 … Ask AI). Light, 1280x800. -->
 
 | Item | What it inserts |
 | --- | --- |
@@ -91,7 +87,6 @@ Type `[[file:` to see only documents, or `[[page:` to see only pages. The **Link
 If nothing matches, the list says **No match**.
 
 ![The link list after typing [[pass](img/page-link-picker.png)
-<!-- shot: [Personal] Personal vault, a page in edit mode, on an empty line type `[[pass` so the picker shows both passports with their different details. Light, 1280x800. -->
 
 **Chips**: rest the mouse on a chip to see a card with the picture, type and expiry (*Click to open*). Click a chip to
 open the document or page. If the item was deleted, the card says *This document is not in the vault any more.* or
@@ -116,7 +111,6 @@ chips. Click a chip to open it. Click the pencil to edit again. The **Link** and
 mode.
 
 ![A page in read view](img/page-read-view.png)
-<!-- shot: [Personal] Personal vault, the same page as page-editor.png, click Read view (book icon). Light, 1280x800. -->
 
 ## Links and related
 
@@ -135,7 +129,6 @@ linked here. Add tags to connect more.*
 The local AI reads the page and the facts of the documents it links, then writes Markdown into the page.
 
 ![The Ask AI window](img/page-ask-ai.png)
-<!-- shot: [Personal] Personal vault, a page that links 2+ documents, click Ask AI in the header. The dialog "Ask AI to write" with the five presets and an empty box. Light, 1280x800. -->
 
 1. Click **Ask AI** (or choose **Ask AI** in the `/` menu).
 2. Click a ready task: **Summarize the linked documents**, **Make a checklist for this trip or application**,

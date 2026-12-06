@@ -15,7 +15,6 @@ Use any of these:
 You see the lock screen.
 
 ![The vault menu at the top of the sidebar, with Lock now and Switch or create vault](img/vault-menu.png)
-<!-- shot: [Personal] Unlocked Personal vault, Home. Click the vault name "Personal" at the top left of the sidebar so its menu opens (document count, Lock now, Switch or create vault…). Light, 1280x800. -->
 
 **Switch or create vault…** in the same menu locks the vault and shows the list of your vaults, even if you have only
 one, with **Open a vault…**, **New vault** and **Restore a backup…** under it. Pick a vault and type its passphrase, or
@@ -43,9 +42,8 @@ the AI reading files) does not keep the vault open.
 ## Unlock
 
 ![The lock screen with the Personal and Family vaults](img/lock-screen.png)
-<!-- shot: [Lock] Lock screen with at least the Personal and Family vaults listed (lock first if needed). Click Personal so it has the blue border and tick. Passphrase field empty. Light, 1280x800. -->
 
-1. If you have more than one vault, click the one you want. It gets a blue border and a tick.
+1. If you have more than one vault, click the one you want. It gets a red border, a tinted background and a tick.
 2. Type your passphrase.
 3. Press `Enter` or click **Unlock**. You see Home.
 
@@ -57,7 +55,6 @@ If the passphrase is wrong, you see **wrong passphrase or recovery key** in red,
 stays locked.
 
 ![The lock screen in dark mode with the wrong-passphrase message](img/lock-screen-wrong-dark.png)
-<!-- shot: [Lock] Switch to the dark theme first: run `localStorage.setItem('dossier-theme','dark'); location.reload()` in the webview (or unlock any vault, Ctrl K → Dark theme, lock again); switch back to light the same way after. Lock screen, Personal chosen, type `wrong words here` and click Unlock so "wrong passphrase or recovery key" shows in red. Dark, 1280x800. -->
 
 ### Open a vault Dossier does not list
 
@@ -71,14 +68,12 @@ If the folder holds no vault, you see **not found: no vault at …**.
 ## Forgot your passphrase? Use the recovery key
 
 ![The lock screen in recovery-key mode](img/unlock-recovery.png)
-<!-- shot: [Lock] Lock screen, Personal chosen. Click "Forgot it? Use the recovery key" so the field label is "Recovery key" with the XXXX-XXXX… placeholder. Field empty. Light, 1280x800. -->
 
 1. On the lock screen, click **Forgot it? Use the recovery key**. The field label changes to **Recovery key**.
 2. Type the recovery key. Upper or lower case, dashes or spaces: all work. The letters O, I and L count as 0, 1 and 1.
 3. Click **Unlock**. You see **Set a new passphrase**.
 
 ![Set a new passphrase, shown after a recovery-key unlock](img/new-passphrase.png)
-<!-- shot: [Lock] Lock screen, Personal chosen, "Forgot it? Use the recovery key", type the Personal recovery key from tmp/test-vaults/keys.txt, Unlock. Capture "Set a new passphrase" with both fields empty. Then click **Not now** (do NOT set a new passphrase). Light, 1280x800. -->
 
 4. Type a new passphrase in **New passphrase** and again in **New passphrase again**.
 5. Click **Set passphrase**. A message says **New passphrase set. Your recovery key still works.** You see Home.
@@ -101,7 +96,6 @@ unlock a vault whose marker is fresh from another PC, you see:
 *This vault is open on another PC (last seen 2 min ago). Lock it there first, or choose Open anyway.*
 
 ![The warning for a vault that is open on another PC, with Open anyway](img/unlock-in-use.png)
-<!-- shot: [Lock] Lock any vault. Write the file tmp/test-vaults/family/in-use.json with {"machine":"000000000000000000000000","pid":1,"heartbeat":<current unix seconds minus 120>}. On the lock screen choose Family, type `green field tall door`, click Unlock. Capture the red message, the grey box and the "Open anyway" button. Then delete in-use.json. Light, 1280x800. -->
 
 1. Best: go to the other PC and lock the vault there. Then click **Unlock** again.
 2. If the other PC is off or you are sure it is not using the vault, click **Open anyway**.

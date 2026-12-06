@@ -17,7 +17,6 @@ as it is, and the result is a new PDF document, which then opens in the editor.
 Other files (Word, Excel, text) cannot be edited here: *.docx files cannot be edited here. Open a PDF or an image.*
 
 ![The PDF editor with a W-2 open](img/pdf-editor.png)
-<!-- shot: [Personal] Personal vault, open "W-2 2025 Acme" (or any multi-page PDF) and click Edit PDF. Nothing changed yet. Light, 1280x800. -->
 
 ## The screen
 
@@ -50,7 +49,6 @@ While a tool other than **Select** is on, a hint shows above the pages: *Click o
 size. After you place a mark, the tool goes back to **Select**.
 
 ![Marks on a page: a Thai text box, a highlight and a selected drawing with its resize handle](img/pdf-marks.png)
-<!-- shot: [Personal] Personal vault, W-2 in the PDF editor. Add a text box with `ที่อยู่ Somjai Tuayang`, a highlight over a line, and a small drawing (P). Then press V and click the drawing so its resize square shows and the Selection tab shows "Drawing". Do NOT save; Back → Discard after the shot. Light, 1280x800. -->
 
 ### Change a mark
 
@@ -83,7 +81,6 @@ Text in Thai and other scripts works in text boxes. The saved PDF embeds a font 
 The same signature is used again until you leave the editor. It is not stored anywhere.
 
 ![The signature pad](img/pdf-signature.png)
-<!-- shot: [Personal] Personal vault, PDF editor open on any PDF, press S. The "Draw your signature" dialog with a short scribble drawn in it (Use signature enabled). Do not place it. Light, 1280x800. -->
 
 ## Redact
 
@@ -103,7 +100,6 @@ The same signature is used again until you leave the editor. It is not stored an
 What was under the box is really gone from the saved file, not just covered.
 
 ![A redaction box with the warning strip](img/pdf-redact.png)
-<!-- shot: [Personal] Personal vault, W-2 in the PDF editor, press X and drag a box over the wages amount. The red warning strip at the top of the right panel shows "1 redaction. …". Do NOT save; Back → Discard after. Light, 1280x800. -->
 
 Warning: Backups made before, and copies you exported before, still hold the unredacted file. Delete them if the
 hidden text must be gone everywhere.
@@ -147,7 +143,6 @@ The local AI reads the facts of the documents you choose (holder, numbers, dates
 field it can fill. You check every value before it is applied.
 
 ![Fill from my vault: purple suggestions in the Form tab](img/pdf-fill.png)
-<!-- shot: [Shots] Shots vault with the fixtures added to the vault and tmp/fixtures-form/visa-form.pdf added (Add files). Open the visa form in the PDF editor, Form tab, click Fill from my vault, keep the suggested documents, click Use, wait for the AI. Capture the purple values, the ✓ buttons and "AI suggested N of 11 · 0 accepted" with Apply all / Discard. Do not apply. Light, 1280x800. -->
 
 1. In the **Form** tab, click **Fill from my vault**. The window **Fill the form from your documents** opens.
 2. Dossier ticks the ID documents of one person: the holder of the newest valid passport, ID card, licence or
@@ -192,7 +187,6 @@ The **Versions** tab lists earlier files of this document: the note (what change
 **Lock**, closing the window) shows **You have unsaved changes**:
 
 ![The unsaved changes dialog](img/unsaved-changes.png)
-<!-- shot: [Personal] Personal vault, any PDF in the PDF editor, add one text box (do not save). Press Ctrl K, choose Home. The dialog "You have unsaved changes" with Cancel, Discard, Save. Then click Discard. Light, 1280x800. -->
 
 - **Save**: saves (as a new version) and goes on.
 - **Discard**: drops the changes and goes on.
