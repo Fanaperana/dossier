@@ -2,6 +2,7 @@ import { open } from '@tauri-apps/plugin-dialog';
 import { ArchiveRestore, ArrowLeft, Check, TriangleAlert, ChevronRight, FolderOpen, KeyRound, LoaderCircle, Lock, Plus, ShieldCheck, FolderLock } from 'lucide-react';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { RestoreBackup } from '@/components/backup';
+import { DicewarePicker } from '@/components/diceware';
 import { RecoveryKeyBox } from '@/components/secret';
 import { Button, Field, Input } from '@/components/ui';
 import { api, type VaultInfo, type Workspace } from '@/lib/api';
@@ -230,9 +231,16 @@ function NewPassphrase({ recoveryKey, onDone }: { recoveryKey: string; onDone():
         <h2 className="font-heading text-[15px] font-bold">Set a new passphrase</h2>
         <p className="mt-1 text-[12.5px] text-muted-foreground">You opened the vault with the recovery key. Choose a new passphrase so you can open it next time without the key.</p>
       </div>
-      <Field label="New passphrase" hint="8 characters or more. Four or more random words are strong and easy to type.">
+      <Field label="New passphrase" hint="8 characters or more. Type your own, or roll random words below: 6 words are very strong.">
         <Input type="password" autoFocus value={pw} onChange={(e) => setPw(e.target.value)} className="h-9" />
       </Field>
+      <DicewarePicker
+        value={pw}
+        onRoll={(p) => {
+          setPw(p);
+          setAgain(p);
+        }}
+      />
       <Field label="New passphrase again">
         <Input type="password" value={again} onChange={(e) => setAgain(e.target.value)} className="h-9" />
       </Field>
@@ -335,9 +343,16 @@ function CreateVault({ canGoBack, onBack, onUnlocked, onRestore }: { canGoBack: 
             </Button>
           </div>
         </Field>
-        <Field label="Passphrase" hint="8 characters or more. Four or more random words are strong and easy to type.">
+        <Field label="Passphrase" hint="8 characters or more. Type your own, or roll random words below: 6 words are very strong.">
           <Input type="password" value={pw} onChange={(e) => setPw(e.target.value)} className="h-9" />
         </Field>
+        <DicewarePicker
+          value={pw}
+          onRoll={(p) => {
+            setPw(p);
+            setAgain(p);
+          }}
+        />
         {pw && (
           <div className="flex items-center gap-2">
             <div className="flex flex-1 gap-1">

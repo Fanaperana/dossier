@@ -296,3 +296,10 @@ pub(crate) fn locking_soon(st: &AppState, limit: Duration) -> Option<Duration> {
     let near = left <= WARN_BEFORE + Duration::from_secs(20) && left > Duration::from_secs(5);
     (unlocked && near && UNSAVED.load(Ordering::SeqCst) && !LOCK_WARNED.swap(true, Ordering::SeqCst)).then_some(left)
 }
+
+/// A Diceware passphrase of `words` words from the EFF large wordlist, drawn with the OS random
+/// generator. Works while locked (the create and "new passphrase" screens use it); nothing is stored.
+#[tauri::command]
+pub fn generate_passphrase(words: usize) -> Res<String> {
+    dossier_core::diceware::generate(words).map_err(|e| e.to_string())
+}

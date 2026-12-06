@@ -49,7 +49,14 @@ The first time you start Dossier, you see **Create a vault**.
    To choose another place, click the folder button next to it and pick a folder. Dossier adds the vault name to it.
 3. In **Passphrase**, type 8 characters or more. A bar shows how strong it is: **Weak** (red), **Fair** (amber),
    **Good** or **Strong** (green). Four or more random words are strong and easy to type.
-4. In **Passphrase again**, type it again.
+
+   To let Dossier choose the words, pick **4**, **6** or **8** and click **Roll words**. Dossier draws
+   random words from a list of 7,776 (the EFF Diceware list) and fills in both passphrase boxes. The
+   words show under the button: write them on paper, in order, with spaces. Each word adds about 13 bits,
+   so 4 words are about 52 bits, 6 words about 78 bits and 8 words about 103 bits. 6 words are a good
+   choice for most people: even an attacker with enormous computing power cannot guess them. Click
+   **Roll words** again for other words. Dossier does not keep the words anywhere.
+4. In **Passphrase again**, type it again (Roll words fills it for you).
 5. Click **Create encrypted vault**. After a moment you see **Your recovery key**.
 
 The button stays grey until the name and folder are filled in, the passphrase has 8 characters or more, and the

@@ -397,6 +397,8 @@ export const api = {
   workspaceAdd: (path: string) => invoke<Workspace>('workspace_add', { path }),
   workspaceForget: (path: string) => invoke<void>('workspace_forget', { path }),
   defaultVaultDir: (name: string) => invoke<string>('default_vault_dir', { name }),
+  /** A Diceware passphrase (EFF large wordlist, OS random generator); nothing is stored. */
+  generatePassphrase: (words: number) => invoke<string>('generate_passphrase', { words }),
   create: (path: string, name: string, passphrase: string) => invoke<{ info: VaultInfo; recovery_key: string }>('vault_create', { path, name, passphrase }),
   /** `force`: open even though another PC holds the vault ("Open anyway"). */
   unlock: (path: string, secret: string, recovery: boolean, force = false) => invoke<VaultInfo>('vault_unlock', { path, secret, recovery, force }),

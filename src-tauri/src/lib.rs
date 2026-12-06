@@ -681,6 +681,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            extras::generate_passphrase,
             lock_state,
             workspaces_list,
             workspace_add,
