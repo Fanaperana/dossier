@@ -308,6 +308,8 @@ export type Change =
   | { op: 'pick_for_pack'; pack_id: string; item: string; doc_id: string | null }
   | { op: 'create_token'; name: string; scope: Scope; expires_at: string | null }
   | { op: 'revoke_token'; id: string }
+  /** Only a revoked token: deletes it from the list; the audit log keeps its history. */
+  | { op: 'remove_token'; id: string }
   | { op: 'set_setting'; key: string; value: string }
   | { op: 'save_page'; page: PageInput }
   | { op: 'delete_page'; id: string }

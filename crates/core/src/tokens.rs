@@ -112,6 +112,22 @@ pub fn list(vault: &Vault) -> Result<Vec<TokenInfo>> {
     Ok(rows.collect::<std::result::Result<_, _>>()?)
 }
 
+/// Delete a revoked token's row, so old tokens do not stay in the list for ever. The audit log
+/// keeps its history. A live token must be revoked first, so removing never cuts off an agent
+/// by surprise.
+pub fn remove(vault: &Vault, id: &str) -> Result<()> {
+    let conn = vault.conn()?;
+    let revoked: Option<bool> = conn.query_row("SELECT revoked FROM tokens WHERE id = ?1", [id], |r| r.get(0)).optional()?;
+    match revoked {
+        None => Err(Error::NotFound("token".into())),
+        Some(false) => Err(Error::Invalid("revoke the token before you remove it".into())),
+        Some(true) => {
+            conn.execute("DELETE FROM tokens WHERE id = ?1 AND revoked = 1", [id])?;
+            Ok(())
+        }
+    }
+}
+
 /// Check a presented token. Revoked, expired and unknown tokens are all "denied".
 pub fn verify(vault: &Vault, secret: &str) -> Result<TokenInfo> {
     if !secret.starts_with(PREFIX) {
@@ -149,6 +165,25 @@ mod tests {
         assert!(verify(&v, &secret).is_err());
         let audit = crate::change::audit_log(&v, 5).unwrap();
         assert!(audit.iter().all(|a| a.detail.as_deref().is_none_or(|d| !d.contains(&secret))));
+    }
+
+    #[test]
+    fn only_a_revoked_token_can_be_removed() {
+        let (_d, v) = crate::vault::test_vault();
+        let out = apply(&v, &Actor::User, Change::CreateToken { name: "old test".into(), scope: Scope::default(), expires_at: None }).unwrap();
+        let (id, secret) = (out["id"].as_str().unwrap().to_string(), out["token"].as_str().unwrap().to_string());
+        let r = apply(&v, &Actor::User, Change::RemoveToken { id: id.clone() });
+        assert!(matches!(r, Err(Error::Invalid(_))), "a live token is not removed");
+        assert!(verify(&v, &secret).is_ok());
+        apply(&v, &Actor::User, Change::RevokeToken { id: id.clone() }).unwrap();
+        apply(&v, &Actor::User, Change::RemoveToken { id: id.clone() }).unwrap();
+        assert!(list(&v).unwrap().is_empty());
+        assert!(verify(&v, &secret).is_err());
+        assert!(matches!(apply(&v, &Actor::User, Change::RemoveToken { id: id.clone() }), Err(Error::NotFound(_))));
+        // The audit log keeps the token's whole history.
+        let audit = crate::change::audit_log(&v, 10).unwrap();
+        let actions: Vec<_> = audit.iter().filter(|a| a.target.as_deref() == Some(id.as_str()) || a.action == "token.create").map(|a| a.action.as_str()).collect();
+        assert_eq!(actions, vec!["token.remove", "token.revoke", "token.create"]);
     }
 
     #[test]

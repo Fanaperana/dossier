@@ -32,7 +32,7 @@ The card at the top says one of:
 1. Click **New access token**. The window **New access token** opens:
    *Choose what the agent can see. Documents outside this scope do not exist for it.*
 2. **Who is it for**: a name you will recognise, for example *Claude – tax season*.
-3. **Only documents with one of these tags**: type tags such as `tax`. Leave empty for no tag limit. `Enter` adds the highlighted suggestion if one shows; `Shift Enter` adds exactly what you typed.
+3. **Only documents with one of these tags**: type tags such as `tax`. Leave empty for no tag limit. `Enter` adds exactly what you typed; to use a suggestion, move to it with `↓` / `↑` and press `Enter`, or click it.
 4. **Only these types**: pick types (hold `Ctrl` to pick several). Leave empty for no type limit.
 5. **Read the files and their full text**:
    - Off (the default): **facts only**. The agent sees the type, dates, holder, number and tags. It cannot read the
@@ -120,6 +120,9 @@ Each token shows its name, its scope as pills (tags, types, **All documents**, *
 2. Click **Revoke** again, or **Keep** to cancel.
 
 The row turns grey with a red **Revoked** pill. The agent's next call is refused.
+
+To clear an old token from the list, click **Remove** on its revoked row. Only a revoked token can be removed.
+**Activity** keeps its history.
 
 Replacing the vault's data key (see [chapter 13](13-settings.md#replace-the-data-key)) revokes every token.
 
