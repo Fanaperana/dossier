@@ -85,7 +85,21 @@ For one person (or a family) who is tired of searching for the same documents ag
   - Linux (Debian/Ubuntu): `sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev patchelf cmake clang`, and `libheif1` to read iPhone (HEIC) photos.
 - Optional on Windows: more OCR languages in Settings → Time & language → Language. Thai is read without the Thai pack too (Tesseract stands in).
 
-## Install and run
+## Download
+
+Installers for every version are on the repository's **Releases** page, built by
+`.github/workflows/release.yml` on Windows, macOS and Linux:
+
+| System | File | Note |
+| --- | --- | --- |
+| Windows x64 | `Dossier_<version>_x64-setup.exe` or `.msi` | Not code-signed yet: SmartScreen → *More info → Run anyway* |
+| macOS Apple silicon | `Dossier_<version>_aarch64.dmg` | Not signed or notarized yet: right-click → *Open* the first time |
+| Linux x64 | `.deb` or `.AppImage` | `libheif1` for iPhone (HEIC) photos |
+
+With the GitHub CLI: `gh release download --repo <owner>/dossier --pattern '*setup.exe'` (or `'*.dmg'`, `'*.deb'`).
+A new release is made by pushing a version tag: `git tag v0.1.1 && git push origin v0.1.1`.
+
+## Build from source
 
 ```
 git clone <this repository> dossier
