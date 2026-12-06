@@ -6,7 +6,7 @@ import { bytes, day, joinPath, message, plural, relative } from '@/lib/utils';
 import { Button, Field, Input } from './ui';
 
 export function backupFileName(vault: string) {
-  const d = new Date().toISOString().slice(0, 10);
+  const d = new Date().toLocaleDateString('sv'); // the local day, as the user reads it
   return `Dossier ${vault.replace(/[\\/:*?"<>|]/g, ' ').trim()} ${d}.dossier`;
 }
 

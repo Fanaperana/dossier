@@ -303,12 +303,13 @@ pub fn check(vault: &Vault, pack_id: &str, scope: Option<&crate::tokens::Scope>)
         let worded = if it.words_any.is_empty() { None } else { Some(with_words(vault, &it.words_any)?) };
         let mut options: Vec<DocSummary> = all.iter().filter(|d| matches(it, d) && worded.as_ref().is_none_or(|w| w.contains(&d.id))).cloned().collect();
         // Good ones first. Then, for items that must stay valid, the one valid the longest
-        // (a passport to 2031 beats a licence that ends next month); else the freshest.
+        // (a passport to 2031 beats a licence that ends next month); else the freshest. Ties (no
+        // dates) go newest added first, so a document just added is among the options offered.
         let validity = |d: &DocSummary| d.expiry_date.clone().unwrap_or_else(|| "0000".into());
         options.sort_by(|a, b| {
             let by_problem = problem(it, a, today).is_some().cmp(&problem(it, b, today).is_some());
             let by_date = if it.min_valid_days.is_some() { validity(b).cmp(&validity(a)) } else { freshness(b).cmp(&freshness(a)) };
-            by_problem.then(by_date)
+            by_problem.then(by_date).then_with(|| b.added_at.cmp(&a.added_at))
         });
         let picked = user_picks.get(&it.id).and_then(|id| all.iter().find(|d| &d.id == id)).cloned();
         let picked_by_user = picked.is_some();
@@ -371,6 +372,19 @@ mod tests {
         let c = check(&v, "kyc", None).unwrap();
         let address = c.items.iter().find(|i| i.item.id == "address").unwrap();
         assert_eq!((address.chosen.as_ref().unwrap().id.as_str(), address.state.as_str()), (bill.as_str(), "ok"));
+    }
+
+    #[test]
+    fn undated_options_list_the_newest_added_first() {
+        let (_d, v) = crate::vault::test_vault();
+        // More undated proofs of address than the 8 options shown: the one just added is offered.
+        for n in 0..9 {
+            crate::docs::insert_for_test(&v, &format!("Old bill {n}"), "utility_bill");
+        }
+        let newest = crate::docs::insert_for_test(&v, "New bill", "utility_bill");
+        let c = check(&v, "kyc", None).unwrap();
+        let address = c.items.iter().find(|i| i.item.id == "address").unwrap();
+        assert_eq!(address.options.first().map(|d| d.id.as_str()), Some(newest.as_str()));
     }
 
     #[test]

@@ -85,7 +85,7 @@ pub fn retry_candidate(vault: &Vault, id: &str) -> Result<()> {
 /// Values the user typed are kept: the AI fills only what it is allowed to.
 pub fn reread_doc(vault: &Vault, id: &str) -> Result<()> {
     let (blob, thumb, _, _) = crate::docs::blob_names(vault, id)?;
-    let ext: String = vault.conn()?.query_row("SELECT ext FROM documents WHERE id = ?1", [id], |r| r.get(0))?;
+    let (ext, file_name): (String, String) = vault.conn()?.query_row("SELECT ext, file_name FROM documents WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))?;
     let bytes = vault.blobs.get(&blob)?;
     let ex = crate::extract::extract(&bytes, &ext)?;
     let new_thumb = match (thumb, ex.thumb.as_deref()) {
@@ -95,9 +95,14 @@ pub fn reread_doc(vault: &Vault, id: &str) -> Result<()> {
     };
     let conn = vault.conn()?;
     let tx = conn.unchecked_transaction()?;
+    // A title and summary the AI wrote while the text could not be read were guessed from nothing
+    // ("appears to be encrypted"). Reset them (a title the user typed is locked and kept) so the AI
+    // pass on the real text fills them again: it never overwrites a value.
     tx.execute(
-        "UPDATE documents SET text = ?2, pages = ?3, thumb = ?4, embedding = NULL, ai_state = 'pending', updated_at = ?5 WHERE id = ?1",
-        params![id, ex.text, ex.pages, new_thumb, crate::now()],
+        "UPDATE documents SET summary = CASE WHEN text = '' THEN '' ELSE summary END,
+         title = CASE WHEN text = '' AND title_locked = 0 THEN ?6 ELSE title END,
+         text = ?2, pages = ?3, thumb = ?4, embedding = NULL, ai_state = 'pending', updated_at = ?5 WHERE id = ?1",
+        params![id, ex.text, ex.pages, new_thumb, crate::now(), crate::docs::stem(&file_name)],
     )?;
     crate::docs::reindex(&tx, id)?;
     tx.commit()?;
@@ -209,11 +214,14 @@ pub(crate) mod tests {
             },
         )
         .unwrap();
+        v.conn().unwrap().execute("UPDATE documents SET summary = 'A locked file.', title = 'Unreadable file' WHERE id = ?1", [&id]).unwrap();
         assert!(crate::change::apply(&v, &crate::change::Actor::User, crate::change::Change::RereadDoc { id: id.clone() }).is_err());
         remember(&pdf, PASSWORD).unwrap();
         crate::change::apply(&v, &crate::change::Actor::User, crate::change::Change::RereadDoc { id: id.clone() }).unwrap();
         let d = crate::docs::get(&v, &id).unwrap();
         assert!(d.text.contains("Northwind Electric"), "{}", d.text);
+        assert_eq!(d.summary, "", "the summary guessed without text is cleared for the new AI pass");
+        assert_eq!(d.doc.title, "bill", "the title guessed without text goes back to the file name");
         // The vault still holds the encrypted original.
         let (blob, ..) = crate::docs::blob_names(&v, &id).unwrap();
         assert_eq!(&*v.blobs.get(&blob).unwrap(), &pdf[..]);

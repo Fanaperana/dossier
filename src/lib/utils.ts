@@ -35,7 +35,9 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', '
 /** "14 Mar 2031" for an ISO date. Unambiguous in every country. */
 export function day(iso: string | null | undefined) {
   if (!iso) return '';
-  const [y, m, d] = iso.slice(0, 10).split('-').map(Number);
+  // A timestamp (UTC) is shown on its local day; a plain date (an expiry) as it is.
+  const local = iso.length > 10 && !Number.isNaN(Date.parse(iso)) ? new Date(iso).toLocaleDateString('sv') : iso;
+  const [y, m, d] = local.slice(0, 10).split('-').map(Number);
   if (!y || !m || !d) return iso;
   return `${d} ${MONTHS[m - 1]} ${y}`;
 }

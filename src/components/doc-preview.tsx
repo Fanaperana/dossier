@@ -92,7 +92,9 @@ function PdfPages({ src, zoom }: { src: string; zoom: number }) {
         setDoc(loaded);
         setState({ loading: false, pages: loaded.numPages });
       } catch (e) {
-        if (live) setState({ loading: false, error: message(e) });
+        // pdf.js says "No password given" for a protected PDF; the preview never asks for it.
+        const locked = e instanceof Error && e.name === 'PasswordException';
+        if (live) setState({ loading: false, error: locked ? 'This PDF is protected with a password, so it cannot be previewed here.' : message(e) });
       }
     })();
     return () => {

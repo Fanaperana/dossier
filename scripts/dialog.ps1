@@ -6,6 +6,7 @@
 #   pwsh scripts/dialog.ps1 -Title "Add documents to the vault" -Path '"a.pdf" "b.jpg"' -Folder "E:\...\tmp\fixtures"
 #   pwsh scripts/dialog.ps1 -Title "Choose a folder" -Path "E:\...\tmp\fixtures" -Pick folder
 #   pwsh scripts/dialog.ps1 -Title "Save the backup" -Cancel
+#   pwsh scripts/dialog.ps1 -Title "Print" -Cancel          (the WebView2 print preview, after window.print())
 # Exits 0 when the dialog was filled and confirmed (or cancelled) and closed, 1 otherwise.
 param(
     [Parameter(Mandatory)] [string] $Title,
@@ -16,7 +17,7 @@ param(
     [int] $TimeoutSec = 20
 )
 $ErrorActionPreference = "Stop"
-Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 $A = [System.Windows.Automation.AutomationElement]
 $TS = [System.Windows.Automation.TreeScope]
 $P = [System.Windows.Automation.PropertyCondition]
@@ -24,7 +25,8 @@ $P = [System.Windows.Automation.PropertyCondition]
 function Find-Dialog {
     $deadline = (Get-Date).AddSeconds($TimeoutSec)
     while ((Get-Date) -lt $deadline) {
-        $cond = New-Object $P ($A::NameProperty, $Title)
+        # A common dialog (#32770), so a page element with the same text never matches.
+        $cond = New-Object System.Windows.Automation.AndCondition ((New-Object $P ($A::NameProperty, $Title)), (New-Object $P ($A::ClassNameProperty, "#32770")))
         $w = $A::RootElement.FindFirst($TS::Descendants, $cond)
         if ($w) { return $w }
         Start-Sleep -Milliseconds 250
@@ -32,44 +34,98 @@ function Find-Dialog {
     throw "No dialog titled '$Title' within $TimeoutSec s"
 }
 
-function By-Id($root, [string] $id) {
-    $root.FindFirst($TS::Descendants, (New-Object $P ($A::AutomationIdProperty, $id)))
+# The controls are driven through Win32 messages: in some dialogs (the folder picker) UI Automation
+# shows the name box and the buttons as plain panes without Value or Invoke patterns, and an
+# AutomationId such as "1" also matches list items in the file view.
+Add-Type -Namespace Dossier -Name Win -MemberDefinition @'
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, string l);
+[DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+[DllImport("user32.dll")] public static extern int GetDlgCtrlID(IntPtr h);
+[DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);
+[DllImport("user32.dll")] public static extern IntPtr GetParent(IntPtr h);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int n);
+public delegate bool EnumProc(IntPtr h, IntPtr l);
+[DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr parent, EnumProc f, IntPtr l);
+public static string Cls(IntPtr h) { var s = new System.Text.StringBuilder(256); GetClassName(h, s, 256); return s.ToString(); }
+public static System.Collections.Generic.List<IntPtr> Children(IntPtr parent) {
+    var all = new System.Collections.Generic.List<IntPtr>();
+    EnumChildWindows(parent, (h, l) => { all.Add(h); return true; }, IntPtr.Zero);
+    return all;
 }
+'@
+$WM_SETTEXT = 0x000C
+$BM_CLICK = 0x00F5
 
-function Set-Text($el, [string] $text) {
-    $vp = $el.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
-    $vp.SetValue($text)
-}
-
-function Press($el) {
-    $ip = $el.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
-    $ip.Invoke()
-}
-
-$dlg = Find-Dialog
-$dlg.SetFocus()
-if ($Cancel) {
-    Press (By-Id $dlg "2")   # IDCANCEL
-} else {
-    # File name box: 1148 (open/save), 1152 in some folder pickers. Folder picker also uses 1152.
-    $name = By-Id $dlg "1148"
-    if (-not $name) { $name = By-Id $dlg "1152" }
-    if (-not $name) { throw "No file name box in '$Title'" }
-    if ($Folder) {
-        # Navigate first: typing a folder and Enter changes directory in the common dialog.
-        Set-Text $name $Folder
-        [System.Windows.Forms.SendKeys]::SendWait("{ENTER}")
-        Start-Sleep -Milliseconds 600
-        $name = By-Id $dlg "1148"
+# First window under the dialog with this control id (and class, if given).
+function By-Id([IntPtr] $root, [int] $id, [string] $cls = "") {
+    foreach ($h in [Dossier.Win]::Children($root)) {
+        if ([Dossier.Win]::GetDlgCtrlID($h) -eq $id -and (-not $cls -or [Dossier.Win]::Cls($h) -eq $cls)) { return $h }
     }
-    Set-Text $name $Path
+    return [IntPtr]::Zero
+}
+
+# The editable box for the file or folder name: 1148 (open, an Edit inside a combo box), 1152 (folder
+# picker), or in the save dialog the Edit 1001 inside the file name combo box (the address bar's
+# Edit sits in a ComboBoxEx32 and has another id).
+function Name-Box([IntPtr] $dlg) {
+    foreach ($id in 1148, 1152) {
+        $h = By-Id $dlg $id
+        if ($h -eq [IntPtr]::Zero) { continue }
+        if ([Dossier.Win]::Cls($h) -eq "Edit") { return $h }
+        foreach ($c in [Dossier.Win]::Children($h)) { if ([Dossier.Win]::Cls($c) -eq "Edit") { return $c } }
+    }
+    foreach ($h in [Dossier.Win]::Children($dlg)) {
+        if ([Dossier.Win]::GetDlgCtrlID($h) -eq 1001 -and [Dossier.Win]::Cls($h) -eq "Edit" -and [Dossier.Win]::Cls([Dossier.Win]::GetParent($h)) -eq "ComboBox") { return $h }
+    }
+    throw "No file name box in '$Title'"
+}
+
+function Press([IntPtr] $dlg, [int] $id) {
+    $b = By-Id $dlg $id "Button"
+    if ($b -eq [IntPtr]::Zero) { throw "No button $id in '$Title'" }
+    # Posted, not sent: the click ends the dialog's modal loop and SendMessage would wait on it.
+    $null = [Dossier.Win]::PostMessage($b, $BM_CLICK, [IntPtr]::Zero, [IntPtr]::Zero)
+}
+
+# The print preview of WebView2 is not a common dialog: a "Print" window drawn by the browser.
+# Its buttons have no stable AutomationId, so they are found by name. Only Cancel is supported:
+# a test never prints.
+if ($Title -eq "Print") {
+    if (-not $Cancel) { throw "The print preview can only be cancelled (-Cancel)" }
+    $btn = New-Object System.Windows.Automation.AndCondition ((New-Object $P ($A::NameProperty, "Cancel")), (New-Object $P ($A::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)))
+    $deadline = (Get-Date).AddSeconds($TimeoutSec)
+    while ((Get-Date) -lt $deadline) {
+        $win = $A::RootElement.FindFirst($TS::Descendants, (New-Object System.Windows.Automation.AndCondition ((New-Object $P ($A::NameProperty, "Print")), (New-Object $P ($A::ControlTypeProperty, [System.Windows.Automation.ControlType]::Window)))))
+        $b = if ($win) { $win.FindFirst($TS::Descendants, $btn) }
+        if ($b) {
+            $b.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+            exit 0
+        }
+        Start-Sleep -Milliseconds 250
+    }
+    Write-Error "No print preview within $TimeoutSec s"
+    exit 1
+}
+
+$dlg = [IntPtr] (Find-Dialog).Current.NativeWindowHandle
+if ($Cancel) {
+    Press $dlg 2   # IDCANCEL
+} else {
+    if ($Folder) {
+        # Navigate first: OK with a folder in the name box opens that folder.
+        $null = [Dossier.Win]::SendMessage((Name-Box $dlg), $WM_SETTEXT, [IntPtr]::Zero, $Folder)
+        Press $dlg 1
+        Start-Sleep -Milliseconds 800
+    }
+    $null = [Dossier.Win]::SendMessage((Name-Box $dlg), $WM_SETTEXT, [IntPtr]::Zero, $Path)
     Start-Sleep -Milliseconds 200
-    Press (By-Id $dlg "1")   # IDOK: Open / Save / Select Folder
+    Press $dlg 1   # IDOK: Open / Save / Select Folder
 }
 # Wait for the dialog to close (an overwrite prompt would keep it open).
 $deadline = (Get-Date).AddSeconds(5)
 while ((Get-Date) -lt $deadline) {
-    try { $null = $dlg.Current.Name; Start-Sleep -Milliseconds 200 } catch { exit 0 }
+    if (-not [Dossier.Win]::IsWindow($dlg)) { exit 0 }
+    Start-Sleep -Milliseconds 200
 }
 Write-Error "Dialog '$Title' is still open"
 exit 1
