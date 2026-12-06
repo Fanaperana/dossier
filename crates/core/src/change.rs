@@ -49,6 +49,8 @@ pub enum Change {
     PickForPack { pack_id: String, item: String, doc_id: Option<String> },
     CreateToken { name: String, scope: Scope, expires_at: Option<String> },
     RevokeToken { id: String },
+    /// Delete a revoked token from the list (the audit log keeps its history).
+    RemoveToken { id: String },
     SetSetting { key: String, value: String },
     SavePage { page: crate::pages::PageInput },
     DeletePage { id: String },
@@ -81,6 +83,7 @@ impl Change {
             Change::PickForPack { .. } => "pack.pick",
             Change::CreateToken { .. } => "token.create",
             Change::RevokeToken { .. } => "token.revoke",
+            Change::RemoveToken { .. } => "token.remove",
             Change::SetSetting { .. } => "setting.set",
             Change::SavePage { .. } => "page.save",
             Change::DeletePage { .. } => "page.delete",
@@ -99,7 +102,7 @@ impl Change {
             Change::SetTagColor { name, .. } | Change::DeleteTag { name } => Some(name.clone()),
             Change::AddSource { path } | Change::RemoveSource { path } => Some(path.clone()),
             Change::SavePack { pack } => Some(pack.id.clone()),
-            Change::DeletePack { id } | Change::RevokeToken { id } => Some(id.clone()),
+            Change::DeletePack { id } | Change::RevokeToken { id } | Change::RemoveToken { id } => Some(id.clone()),
             Change::PickForPack { pack_id, .. } => Some(pack_id.clone()),
             Change::CreateToken { name, .. } => Some(name.clone()),
             Change::SetSetting { key, .. } => Some(key.clone()),
@@ -193,6 +196,10 @@ pub fn apply(vault: &Vault, actor: &Actor, change: Change) -> Result<Value> {
         }
         Change::RevokeToken { id } => {
             vault.conn()?.execute("UPDATE tokens SET revoked = 1 WHERE id = ?1", [&id])?;
+            json!({})
+        }
+        Change::RemoveToken { id } => {
+            crate::tokens::remove(vault, &id)?;
             json!({})
         }
         Change::SetSetting { key, value } => {

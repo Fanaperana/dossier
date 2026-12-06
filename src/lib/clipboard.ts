@@ -36,7 +36,10 @@ export function clipboardFiles(data: DataTransfer | null): File[] {
 /** A good file name for pasted bytes ("image.png" from a screenshot becomes a dated name). */
 export function nameFor(f: File) {
   if (f.name && f.name !== 'image.png') return f.name;
-  const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ').replace(':', '.');
+  // Local time, as the user reads the clock (toISOString would give UTC).
+  const d = new Date();
+  const p = (n: number) => String(n).padStart(2, '0');
+  const stamp = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}.${p(d.getMinutes())}`;
   return `Pasted ${stamp}.${EXT[f.type] ?? 'png'}`;
 }
 

@@ -2,7 +2,7 @@ import { Bot, CircleAlert, KeyRound, Plus, ShieldCheck, ShieldOff } from 'lucide
 import { useEffect, useState } from 'react';
 import { CLIPBOARD_KEEPS, CopySecretButton } from '@/components/secret';
 import { TagInput } from '@/components/tag-input';
-import { Button, Dialog, Field, Input, Pill, SectionLabel, Switch, TagPill } from '@/components/ui';
+import { Button, Dialog, Field, Input, Pill, SectionLabel, Switch, TagPill, Tip } from '@/components/ui';
 import { api, type AuditEntry, type McpInfo, type Scope, type TokenInfo } from '@/lib/api';
 import { useApp } from '@/lib/store';
 import { useToast } from '@/lib/toast';
@@ -93,6 +93,22 @@ export function DelegationPage() {
                     <div className="mt-1">{scopeView(t.scope)}</div>
                   </div>
                   <span className="text-[12px] text-faint">{t.last_used ? `used ${relative(t.last_used)}` : 'never used'}</span>
+                  {t.revoked && (
+                    <Tip label="Delete it from this list. Activity keeps its history.">
+                      <Button
+                        onClick={async () => {
+                          try {
+                            await api.apply({ op: 'remove_token', id: t.id });
+                          } catch (e) {
+                            toast(message(e), 'error');
+                          }
+                          load();
+                        }}
+                      >
+                        Remove
+                      </Button>
+                    </Tip>
+                  )}
                   {!t.revoked && revoking !== t.id && (
                     <Button variant="danger" onClick={() => setRevoking(t.id)}>
                       Revoke

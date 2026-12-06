@@ -463,16 +463,22 @@ export function PdfEditor({ id }: { id: string }) {
   const selAnnot = state.annots.find((a) => a.id === selected) ?? null;
   return (
     <div className="flex h-full min-w-0 flex-col">
-      {/* Wraps to two rows on narrow windows instead of hiding Save. */}
-      <header className="flex min-h-12 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border px-3 py-1.5">
+      {/* One row: the title shrinks first (flex-basis 0), so the bar wraps to two rows, instead of
+          hiding Save, only on windows too narrow for every control. */}
+      <header className="flex min-h-12 shrink-0 flex-wrap items-center gap-x-1.5 gap-y-1 border-b border-border px-3 py-1.5">
         <Tip label="Back to the document">
           <Button variant="ghost" size="icon" aria-label="Back" onClick={back}>
             <ArrowLeft />
           </Button>
         </Tip>
-        <h1 className="min-w-0 max-w-[260px] shrink truncate font-heading text-[14px] font-bold">{title}</h1>
-        {dirty && <span className="shrink-0 text-[11.5px] text-amber">Unsaved</span>}
-        <div className="mx-2 flex shrink-0 items-center gap-px rounded-md border border-border p-0.5">
+        <h1 className="min-w-[72px] max-w-[260px] flex-1 truncate font-heading text-[14px] font-bold" title={title}>
+          {title}
+        </h1>
+        {/* Always laid out, so the bar does not move when the first edit makes it show. */}
+        <span className={cn('shrink-0 text-[11.5px] text-amber', !dirty && 'invisible')} aria-hidden={!dirty}>
+          Unsaved
+        </span>
+        <div className="mx-1 flex shrink-0 items-center gap-px rounded-md border border-border p-0.5">
           {TOOLS.map((t) => (
             <Tip key={t.id} label={`${t.label} (${t.key})`}>
               <button

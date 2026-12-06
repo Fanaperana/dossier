@@ -9,11 +9,13 @@ export function normalizeTag(t: string) {
   return t.replace(/^[\s#]+/u, '').toLowerCase().split(/\s+/u).filter(Boolean).join('-');
 }
 
-/** Tag chips with an inline input. Enter or comma adds, Backspace on empty removes the last. */
+/** Tag chips with an inline input. Enter or comma adds what was typed, or the suggestion picked
+ *  with the arrow keys; Backspace on empty removes the last. */
 export function TagInput({ value, onChange, placeholder = 'Add a tag…', autoFocus }: { value: string[]; onChange(tags: string[]): void; placeholder?: string; autoFocus?: boolean }) {
   const { facets } = useApp();
   const [text, setText] = useState('');
-  const [active, setActive] = useState(0);
+  // -1: no suggestion picked, so Enter adds exactly what was typed.
+  const [active, setActive] = useState(-1);
   const input = useRef<HTMLInputElement>(null);
   const q = normalizeTag(text);
   const suggestions = q ? facets.tags.map((t) => t.key).filter((t) => t.includes(q) && !value.includes(t)).slice(0, 6) : [];
@@ -22,7 +24,7 @@ export function TagInput({ value, onChange, placeholder = 'Add a tag…', autoFo
     const t = normalizeTag(raw);
     if (t && !value.includes(t)) onChange([...value, t]);
     setText('');
-    setActive(0);
+    setActive(-1);
   };
 
   return (
@@ -36,12 +38,12 @@ export function TagInput({ value, onChange, placeholder = 'Add a tag…', autoFo
         autoFocus={autoFocus}
         onChange={(e) => {
           setText(e.target.value);
-          setActive(0);
+          setActive(-1);
         }}
         onKeyDown={(e) => {
           if (e.key === 'Enter' || e.key === ',') {
             e.preventDefault();
-            add(suggestions[active] && text.trim() && suggestions[active] !== q && !e.shiftKey ? suggestions[active]! : text);
+            add(active >= 0 && suggestions[active] ? suggestions[active]! : text);
           } else if (e.key === 'Backspace' && !text && value.length) {
             onChange(value.slice(0, -1));
           } else if (e.key === 'ArrowDown') {
@@ -49,9 +51,10 @@ export function TagInput({ value, onChange, placeholder = 'Add a tag…', autoFo
             setActive((a) => Math.min(suggestions.length - 1, a + 1));
           } else if (e.key === 'ArrowUp') {
             e.preventDefault();
-            setActive((a) => Math.max(0, a - 1));
+            setActive((a) => Math.max(-1, a - 1));
           } else if (e.key === 'Escape') {
             setText('');
+            setActive(-1);
           }
         }}
         onBlur={() => text.trim() && add(text)}

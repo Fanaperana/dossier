@@ -143,7 +143,7 @@ Under the notes, a grey line shows the file name, size, number of pages, when it
 ### Tags
 
 1. Click in **Tags** and type a tag. Matching tags you already use show in a list.
-2. Press `Enter` or `,` to add it. If the list shows tags that match, `Enter` adds the highlighted one (for example `tax` becomes `tax-2025`); use `↓` / `↑` to pick another, or press `Shift Enter` to add exactly what you typed.
+2. Press `Enter` or `,` to add exactly what you typed. To use a tag from the list of matching tags instead, move to it with `↓` / `↑` and press `Enter`, or click it.
 3. To remove a tag, click its **x**, or press `Backspace` in the empty box to remove the last one.
 
 Tags are written in lower case, with `-` between words: *Test Tag* becomes `test-tag`, and `#tax` becomes `tax`.

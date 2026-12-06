@@ -8,6 +8,7 @@ import { allDocs, useApp } from '@/lib/store';
 import { setTheme } from '@/lib/theme';
 import { useToast } from '@/lib/toast';
 import { cn, looksLikeQuestion, modKey } from '@/lib/utils';
+import { docDetails } from './editor/link-details';
 import { PASTE_EVENT, readClipboard } from './paste-catcher';
 import { pickFiles } from './sidebar';
 import { toneText } from './ui';
@@ -72,6 +73,8 @@ export function CommandPalette({ open, setOpen }: { open: boolean; setOpen(v: bo
   );
   // Results arrive after a short delay: select the top item again when they do, so Enter opens it.
   const [selected, setSelected] = useState('');
+  // Type, plus whatever tells apart documents with the same title ("…5432"), as in the [[ picker.
+  const details = docDetails(hits, (id) => type(id)?.label ?? id);
   const top = askFirst ? 'ask-ai' : hits[0] ? `doc-${hits[0].id}` : pageHits[0] ? `page-${pageHits[0].id}` : showAsk ? 'ask-ai' : '';
   useEffect(() => {
     if (top) setSelected(top);
@@ -90,7 +93,7 @@ export function CommandPalette({ open, setOpen }: { open: boolean; setOpen(v: bo
               {askFirst && askGroup}
               {hits.length > 0 && (
                 <Command.Group heading={q ? 'Documents' : 'Recent documents'} className={groupClass}>
-                  {hits.map((d) => {
+                  {hits.map((d, i) => {
                     const t = type(d.doc_type);
                     const Icon = iconByName(t?.icon);
                     return item(
@@ -98,7 +101,7 @@ export function CommandPalette({ open, setOpen }: { open: boolean; setOpen(v: bo
                       <Icon className={cn(toneText[GROUP_TONE[t?.group ?? 'Other'] ?? 'gray'])} />,
                       <>
                         <span className="min-w-0 flex-1 truncate">{d.title}</span>
-                        <span className="text-[11.5px] text-faint">{t?.label}</span>
+                        <span className="max-w-[55%] shrink-0 truncate text-[11.5px] text-faint">{details[i]}</span>
                         {d.country && <span className="font-mono text-[10px] font-bold text-faint">{d.country}</span>}
                       </>,
                       () => go({ name: 'docs', filter: {}, title: 'All documents', peek: d.id }),
