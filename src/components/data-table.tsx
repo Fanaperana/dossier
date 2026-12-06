@@ -10,6 +10,8 @@ export interface Column<T> {
   width: string;
   /** Hidden while the side preview is open. */
   wide?: boolean;
+  /** Hidden on windows narrower than this many pixels, so the other columns fit without a scrollbar. */
+  minWindow?: number;
   align?: 'end';
   sortable?: boolean;
   render(row: T): ReactNode;
@@ -19,6 +21,16 @@ export interface Group<T> {
   key: string;
   label: ReactNode;
   rows: T[];
+}
+
+function useWindowWidth() {
+  const [w, setW] = useState(window.innerWidth);
+  useEffect(() => {
+    const on = () => setW(window.innerWidth);
+    window.addEventListener('resize', on);
+    return () => window.removeEventListener('resize', on);
+  }, []);
+  return w;
 }
 
 /**
@@ -116,7 +128,8 @@ export function DataTable<T extends { id: string }>({
 }) {
   const tableRef = useRef<HTMLDivElement>(null);
   const [closed, setClosed] = useState(new Set<string>());
-  const cols = peek ? columns.filter((c) => !c.wide) : columns;
+  const windowWidth = useWindowWidth();
+  const cols = columns.filter((c) => !(peek && c.wide) && !(c.minWindow && windowWidth < c.minWindow));
   const check = onSelect ? '28px ' : '';
   const grid = { gridTemplateColumns: check + cols.map((c) => c.width).join(' ') };
   const ordered = groups ? groups.flatMap((g) => (closed.has(g.key) ? [] : g.rows)) : rows;
@@ -238,14 +251,9 @@ const PEEK_KEY = 'dossier-peek-width';
 
 export function PeekPanel({ label, onClose, toolbar, children }: { label: string; onClose(): void; toolbar?: ReactNode; children: ReactNode }) {
   const [width, setWidth] = useState(() => Number(localStorage.getItem(PEEK_KEY)) || 560);
-  const [, setViewport] = useState(window.innerWidth);
-  useEffect(() => {
-    const on = () => setViewport(window.innerWidth);
-    window.addEventListener('resize', on);
-    return () => window.removeEventListener('resize', on);
-  }, []);
+  const viewport = useWindowWidth();
   // Always leave the list at least 440 px next to the 248 px sidebar.
-  const shown = Math.max(340, Math.min(width, window.innerWidth - 248 - 440));
+  const shown = Math.max(340, Math.min(width, viewport - 248 - 440));
   const drag = (e: React.PointerEvent) => {
     const startX = e.clientX;
     const startW = shown;

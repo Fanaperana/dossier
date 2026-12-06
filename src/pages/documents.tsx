@@ -203,7 +203,7 @@ export function DocumentsPage({ filter, title, initialPeek }: { filter: DocFilte
       sortable: false,
       render: (d) => d.tags.slice(0, 4).map((t) => <TagPill key={t} tag={t} onClick={() => go({ name: 'docs', filter: { tag: t }, title: `#${t}` })} />),
     },
-    { id: 'added', label: 'Added', icon: <Clock />, width: '96px', wide: true, render: (d) => <span className="truncate text-muted-foreground">{relative(d.added_at)}</span> },
+    { id: 'added', label: 'Added', icon: <Clock />, width: '96px', wide: true, minWindow: 1360, render: (d) => <span className="truncate text-muted-foreground">{relative(d.added_at)}</span> },
   ];
 
   const filterChips = Object.entries(baseFilter).filter(([, v]) => v !== undefined && v !== '');

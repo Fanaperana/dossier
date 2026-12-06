@@ -152,7 +152,7 @@ pub async fn ask(st: State<'_, AppState>, question: String) -> Res<Answer> {
     let ai = need_ai(&v)?;
     blocking(move || {
         let a = dossier_core::assistant::ask(&v, &ai, &question)?;
-        dossier_core::change::audit(&*v.conn()?, &Actor::User, "assistant.ask", None, Some(&format!("{} steps", a.steps.len())))?;
+        dossier_core::change::audit(&*v.conn()?, &Actor::User, "assistant.ask", None, Some(&format!("{} step{}", a.steps.len(), if a.steps.len() == 1 { "" } else { "s" })))?;
         Ok(a)
     })
     .await

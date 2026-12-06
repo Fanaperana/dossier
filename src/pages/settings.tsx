@@ -7,7 +7,7 @@ import { api, type AiConfig, type AiStatus, type AppSettings, type AuditEntry } 
 import { useApp } from '@/lib/store';
 import { setTheme, storedTheme, type Theme } from '@/lib/theme';
 import { useToast } from '@/lib/toast';
-import { bytes, cn, day, message, modKey, platform, relative } from '@/lib/utils';
+import { bytes, cn, day, message, modKey, platform, plural, relative } from '@/lib/utils';
 
 function Card({ title, description, children }: { title: string; description?: ReactNode; children: ReactNode }) {
   return (
@@ -231,19 +231,19 @@ export function SettingsPage() {
                 }
               }}
             >
-              <div className="grid grid-cols-[1fr_1fr_1fr_auto] items-end gap-2">
-                <Field label="Current passphrase or recovery key">
-                  <Input type="password" value={pw.current} onChange={(e) => setPw({ ...pw, current: e.target.value })} />
-                </Field>
-                <Field label="New passphrase">
-                  <Input type="password" value={pw.next} onChange={(e) => setPw({ ...pw, next: e.target.value })} />
-                </Field>
-                <Field label="New, again">
-                  <Input type="password" value={pw.again} onChange={(e) => setPw({ ...pw, again: e.target.value })} />
-                </Field>
-                <Button type="submit" size="md" disabled={!pw.current || pw.next.length < 8 || pwBusy}>
-                  {pwBusy && <LoaderCircle className="animate-spin" />} Change
-                </Button>
+              {/* A shared label column: one label per row, so the three fields line up. */}
+              <div className="grid grid-cols-[max-content_minmax(0,320px)] items-center gap-x-3 gap-y-2 [&>label]:text-[12px] [&>label]:font-medium [&>label]:text-muted-foreground">
+                <label htmlFor="pw-current">Current passphrase or recovery key</label>
+                <Input id="pw-current" type="password" value={pw.current} onChange={(e) => setPw({ ...pw, current: e.target.value })} />
+                <label htmlFor="pw-next">New passphrase</label>
+                <Input id="pw-next" type="password" value={pw.next} onChange={(e) => setPw({ ...pw, next: e.target.value })} />
+                <label htmlFor="pw-again">New, again</label>
+                <Input id="pw-again" type="password" value={pw.again} onChange={(e) => setPw({ ...pw, again: e.target.value })} />
+                <div className="col-start-2">
+                  <Button type="submit" size="md" disabled={!pw.current || pw.next.length < 8 || pwBusy}>
+                    {pwBusy && <LoaderCircle className="animate-spin" />} Change
+                  </Button>
+                </div>
               </div>
               <label className="flex items-start gap-2 text-[12.5px]">
                 <input type="checkbox" checked={rotate} onChange={(e) => setRotate(e.target.checked)} className="mt-0.5 size-4 accent-[var(--signal)]" />
@@ -358,6 +358,12 @@ export function SettingsPage() {
   );
 }
 
+/** Count details such as "3 steps" or "1 files" (older entries) read with the right plural. */
+function countDetail(detail: string | null | undefined) {
+  const m = /^(\d+) (\w*[^\Ws])s$/.exec(detail ?? '');
+  return m ? plural(Number(m[1]), m[2]!) : (detail ?? '');
+}
+
 export function ActivityPage() {
   const { version } = useApp();
   const [rows, setRows] = useState<AuditEntry[]>([]);
@@ -380,7 +386,7 @@ export function ActivityPage() {
             <span className="px-2 text-muted-foreground" title={r.at}>{relative(r.at)}</span>
             <span className={cn('truncate px-2', r.actor.startsWith('agent:') ? 'text-purple' : r.actor === 'dossier' ? 'text-faint' : '')}>{r.actor}</span>
             <span className="truncate px-2 font-mono text-[11.5px]">{r.action}</span>
-            <span className="truncate px-2 text-faint">{r.detail ?? ''}</span>
+            <span className="truncate px-2 text-faint">{countDetail(r.detail)}</span>
           </div>
         ))}
         {rows.length === 0 && <div className="py-6 text-center text-[13px] text-muted-foreground">Nothing yet. Changes, exports and agent requests show up here.</div>}
