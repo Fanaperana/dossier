@@ -80,7 +80,9 @@ then press `Enter` or click. The menu lists the items in alphabetical order; scr
 1. Type `[[`. A list opens with **Documents** and **Pages**. Each document shows its type. Two items with the
    same title get more details to tell them apart: the holder, the country, the end of the number (`…5678`), the
    expiry year (`until 2031`) or the file name; pages get *edited 3 d ago*.
-2. Type a few words to filter, for example `w-2`.
+2. Type a few words to filter, for example `w-2`. Only items whose title, type or holder has a word starting with
+   what you typed stay (`pass` finds *Passport*), best first: a title that starts with your words comes on top. If
+   nothing matches by name, the list shows the plain search results instead.
 3. Press `Enter` or click. A link chip with the title appears.
 
 Type `[[file:` to see only documents, or `[[page:` to see only pages. The **Link** button at the top does the same.

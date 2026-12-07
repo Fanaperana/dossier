@@ -86,13 +86,16 @@ steps above are not shown.
 ### Change the passphrase
 
 1. In **Current passphrase or recovery key**, type your passphrase (or your recovery key).
-2. Type the new one in **New passphrase** (8 characters or more) and in **New, again**.
+2. Type the new one in **New passphrase** (8 characters or more) and in **New, again**. Or pick **4**, **6** or **8**
+   under it and click **Roll words**: Dossier fills both fields with random words and shows them in a numbered grid
+   (see [chapter 1](01-install-and-first-vault.md#create-your-first-vault)). Write them down before you click
+   **Change**.
 3. Click **Change**. Message: *Passphrase changed. Your recovery key still works.*
 
 Errors: *wrong passphrase or recovery key*, or *The new passphrases are not the same.* **Change** stays grey until the
 new passphrase has 8 characters.
 
-The grey note explains a limit: *A passphrase change alone keeps the same data key: an old copy of this vault (a backup,
+The grey note under the box explains a limit (it hides while **Also replace the data key** is ticked): *A passphrase change alone keeps the same data key: an old copy of this vault (a backup,
 a synced folder's history) still opens with the old passphrase, and so does its copy of today's files.*
 
 ### Replace the data key

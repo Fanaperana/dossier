@@ -75,7 +75,9 @@ If the folder holds no vault, you see **not found: no vault at …**.
 
 ![Set a new passphrase, shown after a recovery-key unlock](img/new-passphrase.png)
 
-4. Type a new passphrase in **New passphrase** and again in **New passphrase again**.
+4. Type a new passphrase in **New passphrase** and again in **New passphrase again**. Or pick **4**, **6** or **8**
+   and click **Roll words**: Dossier fills both fields with random words and shows them in a numbered grid, as when
+   you create a vault ([chapter 1](01-install-and-first-vault.md#create-your-first-vault)). Write them down first.
 5. Click **Set passphrase**. A message says **New passphrase set. Your recovery key still works.** You see Home.
 
 If you click **Not now**, the vault opens and your old passphrase stays as it was.

@@ -52,6 +52,8 @@ Click a chosen document's name. It opens in the side preview on the right, the s
 (file, details, text, related items, versions; its actions are in the preview's header). The pack stays on screen; the
 pack list shrinks to icons while the preview is open (rest the mouse on an icon for the pack's name).
 
+![A pack with the passport's side preview open and the pack list shrunk to icons](img/packs-preview.png)
+
 - The document shown has a tinted (orange) box in the checklist.
 - `J` or `↓` shows the next chosen document, `K` or `↑` the one before, in checklist order.
 - Drag the preview's left edge to make it wider or narrower (double-click the edge for the normal width).
@@ -114,7 +116,7 @@ Note: In **One PDF**, Word and Excel files become plain text pages and password-
 Open the pack and click **Edit**. The pack editor fills the window: the form on the left, a **Live check** on the
 right.
 
-![The pack editor with the live check](img/packs-editor.png)
+![The pack editor: the passport item open with its presets and How many, the live check on the right](img/packs-editor.png)
 
 ### The pack
 

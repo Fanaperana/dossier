@@ -45,7 +45,8 @@ With nothing typed, it lists **Recent documents**, your **Pages** and all comman
 
 ![The command palette while searching for passport](img/palette-search.png)
 
-- **Documents**: matching documents. Choose one to open it in the side preview.
+- **Documents**: matching documents, each with its type and country. Two documents with the same title also show
+  what tells them apart, for example the end of their number (`…5432`), as in the `[[` link list. Choose one to open it in the side preview.
 - **See all results for “…”**: opens the full result list.
 - **Pages**: matching pages.
 - **Ask**: *Ask Dossier: your words* (once you typed 3 or more characters). Opens Ask Dossier with the question.

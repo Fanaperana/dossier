@@ -41,7 +41,7 @@ You can do this now or later. Chapter 13 has the details.
 
 The first time you start Dossier, you see **Create a vault**.
 
-![The Create a vault screen with the name Personal and a strong passphrase](img/create-vault.png)
+![The Create a vault screen with six rolled Diceware words and a strong passphrase](img/create-vault.png)
 
 1. In **Name**, keep **Personal** or type another name, for example **Family**.
    One vault per area of life works well.
@@ -52,7 +52,9 @@ The first time you start Dossier, you see **Create a vault**.
 
    To let Dossier choose the words, pick **4**, **6** or **8** and click **Roll words**. Dossier draws
    random words from a list of 7,776 (the EFF Diceware list) and fills in both passphrase boxes. The
-   words show under the button: write them on paper, in order, with spaces. Each word adds about 13 bits,
+   words show under the button in a numbered grid: write them on paper, in order, with spaces. The eye
+   button next to the grid hides or shows them; the copy button copies them (Dossier clears the
+   clipboard after 60 seconds). Each word adds about 13 bits,
    so 4 words are about 52 bits, 6 words about 78 bits and 8 words about 103 bits. 6 words are a good
    choice for most people: even an attacker with enormous computing power cannot guess them. Click
    **Roll words** again for other words. Dossier does not keep the words anywhere.

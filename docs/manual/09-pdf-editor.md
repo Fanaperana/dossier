@@ -7,7 +7,7 @@ your other documents. Every save keeps the old file as a version you can restore
 ## Open the editor
 
 1. Open a PDF or a photo in **All documents** (see [chapter 5](05-documents.md)).
-2. In the button row above the title, click **Edit PDF** (the pen-on-page icon).
+2. In the preview's header (top right), click **Edit PDF** (the pen-on-page icon).
 
 The editor fills the whole window (the sidebar is hidden).
 
@@ -16,12 +16,12 @@ as it is, and the result is a new PDF document, which then opens in the editor.
 
 Other files (Word, Excel, text) cannot be edited here: *.docx files cannot be edited here. Open a PDF or an image.*
 
-![The PDF editor with a W-2 open](img/pdf-editor.png)
+![The PDF editor with a W-2 open, Mono chosen as the text font and a Mono text box selected](img/pdf-editor.png)
 
 ## The screen
 
 - **Top bar**, left to right: **Back** (arrow), the title, **Unsaved** (amber, when there are changes), the tools, six
-  colours, the text size (8 to 24 pt), **Undo**, **Redo**, zoom out, the zoom percent (click it to fit the page width),
+  colours, the text font (**Sans**, **Serif** or **Mono**), the text size (8 to 24 pt), **Undo**, **Redo**, zoom out, the zoom percent (click it to fit the page width),
   zoom in, **Export a decrypted copy** (download icon), **Save as new**, and **Save** (`Ctrl S`).
   On a narrow window the bar wraps to two rows.
 - **Left**: the page thumbnails with page tools on top.
@@ -54,7 +54,7 @@ size. After you place a mark, the tool goes back to **Select**.
 
 1. Press `V` (or click the arrow tool) and click the mark. The **Selection** tab shows its settings.
 2. Change what you need:
-   - **Text**: the text, **Size** (8 to 32 pt), **Border**, **Colour**. Double-click a text box on the page to type in it
+   - **Text**: the text, **Font** (**Sans**, **Serif** or **Mono**), **Size** (8 to 32 pt), **Border**, **Colour**. Double-click a text box on the page to type in it
      directly.
    - **Highlight**: four colours (yellow, green, blue, pink).
    - **Box** and **Drawing**: **Colour** and **Line** width.
@@ -63,7 +63,8 @@ size. After you place a mark, the tool goes back to **Select**.
 
 Resizing: images keep their shape; drawings stretch to the new size.
 
-Text in Thai and other scripts works in text boxes. The saved PDF embeds a font that has these letters.
+A new text box uses the font and size chosen in the top bar. Text in Thai and other scripts works in text boxes: the
+saved PDF embeds a font that has these letters (whatever font is chosen).
 
 ### Undo and redo
 
@@ -130,7 +131,8 @@ The bottom of the rail says how many pages there are and how many are selected.
 If the PDF has form fields, the **Form** tab lists them. Otherwise it says *This PDF has no fillable form fields. Use the
 text tool to type on it.*
 
-1. Type in a field, tick a box, or pick a value. The value shows on the page right away, where the saved PDF will draw it.
+1. Type in a field, tick a box, or pick a value. **Field font** (under **Fill from my vault**) sets the font of the
+   filled-in values: **Sans** (the default), **Serif** or **Mono**. The value shows on the page right away, where the saved PDF will draw it.
 2. Use **Filter fields** to find a field by name.
 3. Click **Save**.
 

@@ -37,7 +37,7 @@ Columns:
 | **Number** | The ID, licence or policy number. |
 | **Expires** | How long until it expires (**in 5 mo**) or since it expired (**3 d ago**), with a status icon. Point at it for the date. |
 | **Tags** | Up to four tags. Click a tag to filter by it. |
-| **Added** | When you added it. |
+| **Added** | When you added it. Shown only when the window is at least 1360 pixels wide. |
 
 **Sort**: click a column name. Click it again to reverse the order. **Number** and **Tags** do not sort.
 While you search, the list is sorted by best match until you click a column.
@@ -67,7 +67,11 @@ Click a row or a card. The document opens in a panel on the right, with its fact
 - Press `Esc` or click the **x** at the top left of the panel to close it.
 - Drag the left edge of the panel to make it wider or narrower. Double-click the edge to go back to the normal width.
 
-While the preview is open, the table hides the **Number**, **Tags** and **Added** columns to make room.
+The panel's header holds the **x** (close) on the left and the document's buttons on the right (see [Buttons](#buttons)).
+They stay at the top while you scroll the panel.
+
+While the preview is open, the table hides the **Number**, **Tags** and **Added** columns to make room. The header
+hides the group box and **Add files**, and the table scrolls sideways if it is still too wide.
 
 ## Hover cards
 
@@ -81,7 +85,7 @@ Click the name to open the document; the card closes.
 
 ### Buttons
 
-A row of buttons sits above the title:
+The buttons sit on the right of the panel's header, above the title:
 
 | Button | What it does |
 | --- | --- |

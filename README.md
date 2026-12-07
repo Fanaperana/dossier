@@ -29,6 +29,8 @@ For one person (or a family) who is tired of searching for the same documents ag
 | ![PDF form fill](docs/screenshot-pdf-fill.png) | ![Dark mode](docs/screenshot-dark.png) |
 | **Hover preview** | **Restore a backup on a new PC** |
 | ![Hover preview](docs/screenshot-hover.png) | ![Restore](docs/screenshot-restore.jpg) |
+| **A new vault with a Diceware passphrase** | **The pack editor with its live check** |
+| ![Create a vault with six Diceware words](docs/screenshot-diceware.png) | ![Pack editor](docs/screenshot-pack-editor.png) |
 
 **User manual:** [`docs/manual/`](docs/manual/README.md): a quick start, a glossary and one chapter per screen, written for non-technical users.
 
