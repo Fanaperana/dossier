@@ -363,7 +363,10 @@ export function DocPanel({ id, onDeleted }: { id: string; onDeleted?(): void }) 
                     void patch({ fields: { ...doc.fields, [newField.k.trim()]: newField.v } });
                     setNewField(null);
                   }
-                  if (e.key === 'Escape') setNewField(null);
+                  if (e.key === 'Escape') {
+                    e.stopPropagation();
+                    setNewField(null);
+                  }
                 }}
                 placeholder="Value, then Enter"
                 className="h-7 flex-1 rounded-md bg-hover px-2 text-[13px] outline-none"

@@ -204,7 +204,14 @@ export function PdfEditor({ id }: { id: string }) {
     else hist.commit(next);
   };
 
-  const formChanges = useMemo(() => Object.fromEntries(Object.entries(state.form).filter(([k, v]) => (formBase[k] ?? '') !== v)), [state.form, formBase]);
+  const formChanges = useMemo(() => {
+    const changed = Object.fromEntries(Object.entries(state.form).filter(([k, v]) => (formBase[k] ?? '') !== v));
+    // Another field font redraws every filled value, so treat them all as changed: the page view
+    // then shows each value in the chosen font, the same as the saved file.
+    if (!state.formFont || state.formFont === 'sans') return changed;
+    const all = Object.fromEntries(Object.entries({ ...formBase, ...state.form }).filter(([, v]) => v !== ''));
+    return { ...all, ...changed };
+  }, [state.form, state.formFont, formBase]);
   measureFont = state.formFont ?? 'sans';
   const marksFor = (item: PageItem): FieldMark[] =>
     item.src.kind === 'pdf' && item.src.srcId === 'main' && fields.length ? fieldMarks(fields, formChanges, item.src.index, item, measure) : [];
@@ -495,7 +502,7 @@ export function PdfEditor({ id }: { id: string }) {
           {COLORS.map((c) => (
             <button key={c} aria-label={`Colour ${c}`} onClick={() => setColor(c)} className={cn('size-4 rounded-full border border-border', color === c && 'ring-2 ring-signal ring-offset-1 ring-offset-background')} style={{ background: c }} />
           ))}
-          <FontSelect value={font} onChange={setFont} label="Text font" className="ml-1 w-[76px] text-[12px]" />
+          <FontSelect value={font} onChange={setFont} label="Text font" className="ml-1 w-[88px] text-[12px]" />
           <Select value={fontSize} onChange={(e) => setFontSize(Number(e.target.value))} className="h-7 w-[76px] text-[12px]" aria-label="Text size">
             {[8, 10, 12, 14, 18, 24].map((s) => (
               <option key={s} value={s}>
@@ -615,6 +622,7 @@ export function PdfEditor({ id }: { id: string }) {
           tab={tab}
           setTab={setTab}
           fields={fields}
+          loading={loading}
           values={{ ...formBase, ...state.form }}
           formFont={state.formFont ?? 'sans'}
           onFormFont={(formFont) => hist.commit({ ...state, formFont })}

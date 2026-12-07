@@ -13,6 +13,8 @@ export interface SidePanelProps {
   tab: PanelTab;
   setTab(t: PanelTab): void;
   fields: FieldInfo[];
+  /** The PDF is still opening (its form fields are not known yet). */
+  loading?: boolean;
   values: Record<string, string>;
   onValue(name: string, value: string): void;
   /** Font of filled-in form values. */
@@ -77,6 +79,7 @@ export function SidePanel(p: SidePanelProps) {
 
 function FormTab(p: SidePanelProps) {
   const [filter, setFilter] = useState('');
+  if (p.loading) return <div className="p-4 text-[12.5px] text-faint">Loading…</div>;
   if (!p.fields.length) return <div className="p-4 text-[12.5px] text-muted-foreground">This PDF has no fillable form fields. Use the text tool to type on it.</div>;
   const shown = p.fields.filter((f) => f.name.toLowerCase().includes(filter.toLowerCase()));
   const sugg = p.suggestions;

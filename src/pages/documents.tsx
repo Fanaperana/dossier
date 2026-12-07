@@ -318,7 +318,7 @@ export function DocumentsPage({ filter, title, initialPeek }: { filter: DocFilte
       </div>
       {peek && (
         <PeekPanel label="Document" onClose={() => setPeek(undefined)}>
-          <DocPanel id={peek} onDeleted={() => setPeek(undefined)} />
+          <DocPanel key={peek} id={peek} onDeleted={() => setPeek(undefined)} />
         </PeekPanel>
       )}
     </div>

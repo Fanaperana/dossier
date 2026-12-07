@@ -98,7 +98,11 @@ export function ItemCard({ item: it, index, total, open, check, dragging, dropBe
             <div className="truncate text-[11.5px] text-faint">{summary}</div>
           </button>
         )}
-        {s && check && <Pill tone={s.tone} icon={s.icon} title={check.problem ?? undefined}>{check.state === 'partial' ? `${check.good}/${it.count}` : s.label}</Pill>}
+        {s && check && (it.optional && check.state === 'missing' ? (
+          <Pill title={check.problem ?? undefined}>Optional</Pill>
+        ) : (
+          <Pill tone={s.tone} icon={s.icon} title={check.problem ?? undefined}>{check.state === 'partial' ? `${check.good}/${it.count}` : s.label}</Pill>
+        ))}
         <div className="flex shrink-0 items-center opacity-0 transition-opacity focus-within:opacity-100 group-hover/item:opacity-100">
           <Tip label="Duplicate">
             <button aria-label="Duplicate item" onClick={onDuplicate} className="flex size-6 items-center justify-center rounded text-faint hover:bg-hover hover:text-foreground">
