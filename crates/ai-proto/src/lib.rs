@@ -73,6 +73,31 @@ pub struct EmbedSpec {
     pub gguf: String,
     pub tokenizer: String,
     pub max_tokens: usize,
+    /// Which runtime embeds: [`EMBED_LLAMA`] (llama.cpp, on the GPU when the helper has one) or
+    /// [`EMBED_CANDLE`] (candle, CPU; also when empty). Vectors of the two are close but not
+    /// equal, so the app keys stored vectors by runtime too.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub engine: String,
+    /// llama.cpp only: layers on the GPU (`None`: all).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gpu_layers: Option<u32>,
+}
+
+pub const EMBED_LLAMA: &str = "llama";
+pub const EMBED_CANDLE: &str = "candle";
+
+/// A compute device the helper's llama.cpp sees (`dossier-ai --devices`, one JSON array).
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct Device {
+    /// `CUDA0`, `Vulkan0`, `Metal`, `CPU`.
+    pub name: String,
+    /// The GPU's own name, e.g. `NVIDIA GeForce RTX 3060`.
+    pub description: String,
+    pub backend: String,
+    pub memory_total: u64,
+    pub memory_free: u64,
+    /// `gpu`, `integratedgpu`, `cpu`, `accelerator` or `unknown`.
+    pub kind: String,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]

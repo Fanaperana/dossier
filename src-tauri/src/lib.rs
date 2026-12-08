@@ -685,7 +685,10 @@ pub fn run() {
                 dossier_core::platform::set_pdfium_dir(res.join("pdfium"));
             }
             // Built-in AI models: the app's local data folder (not roaming, never in a vault).
-            if let Ok(d) = app.path().app_local_data_dir() {
+            // DOSSIER_MODELS_DIR overrides it (tests with a throwaway folder; models elsewhere).
+            if std::env::var_os("DOSSIER_MODELS_DIR").is_none()
+                && let Ok(d) = app.path().app_local_data_dir()
+            {
                 dossier_core::ai::models::set_dir(d.join("models"));
             }
             let dir = app.path().app_config_dir()?;
@@ -757,6 +760,7 @@ pub fn run() {
             ai_models::ai_model_cancel,
             ai_models::ai_model_import,
             ai_models::ai_model_delete,
+            ai_models::ai_system,
             settings_set_app,
             ai_status,
             touch,

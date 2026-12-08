@@ -43,7 +43,7 @@ default = ["heif"]
 heif = []
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62.2", features = ["Media_Ocr", "Graphics_Imaging", "Storage_Streams", "Data_Pdf", "Foundation", "Foundation_Collections", "Globalization", "Storage", "Win32_System_WinRT"] }
+windows = { version = "0.62.2", features = ["Media_Ocr", "Graphics_Imaging", "Storage_Streams", "Data_Pdf", "Foundation", "Foundation_Collections", "Globalization", "Storage", "Win32_System_WinRT", "Win32_System_SystemInformation"] }
 
 [target.'cfg(not(windows))'.dependencies]
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "tiff", "webp", "bmp", "gif"] }

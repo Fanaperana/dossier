@@ -25,7 +25,7 @@ use serde_json::Value;
 
 use crate::prompt::{self, Style};
 
-fn backend() -> &'static LlamaBackend {
+pub(crate) fn backend() -> &'static LlamaBackend {
     static B: OnceLock<LlamaBackend> = OnceLock::new();
     B.get_or_init(|| {
         let b = LlamaBackend::init().expect("llama.cpp backend");

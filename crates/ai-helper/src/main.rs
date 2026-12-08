@@ -42,9 +42,30 @@ pub fn send(r: &Response) {
     let _ = out.flush();
 }
 
+/// The compute devices llama.cpp sees in this build (GPUs with their memory), for the app's
+/// "does this model fit" hints.
+fn devices() -> Vec<dossier_ai_proto::Device> {
+    let _ = llm::backend();
+    llama_cpp_2::list_llama_ggml_backend_devices()
+        .into_iter()
+        .map(|d| dossier_ai_proto::Device {
+            name: d.name,
+            description: d.description,
+            backend: d.backend,
+            memory_total: d.memory_total as u64,
+            memory_free: d.memory_free as u64,
+            kind: format!("{:?}", d.device_type).to_lowercase(),
+        })
+        .collect()
+}
+
 fn main() {
     if std::env::args().any(|a| a == "--version") {
         println!("dossier-ai {} ({BACKEND})", env!("CARGO_PKG_VERSION"));
+        return;
+    }
+    if std::env::args().any(|a| a == "--devices") {
+        println!("{}", serde_json::to_string(&devices()).unwrap_or_else(|_| "[]".into()));
         return;
     }
     let status = Arc::new(Mutex::new(Status { backend: BACKEND.into(), version: env!("CARGO_PKG_VERSION").into(), ..Default::default() }));

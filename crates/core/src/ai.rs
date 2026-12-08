@@ -21,6 +21,7 @@ use crate::model::Guess;
 pub mod builtin;
 pub mod ground;
 pub mod models;
+pub mod system;
 
 /// What Settings and every AI error say when nothing answers at the AI address.
 pub const NOT_RUNNING: &str = "Local AI is not running. Start Ollama, or turn local AI off.";
@@ -411,9 +412,11 @@ impl Ai {
     }
 
     /// Which embedding model makes this handle's vectors. Vectors of another model do not
-    /// compare (other size, other space): the worker re-embeds when this changes.
+    /// compare (other size, other space): the worker re-embeds when this changes. The built-in
+    /// runtimes give close but unequal vectors, so llama.cpp's carry their own key.
     pub fn embed_key(&self) -> String {
         match self.backend {
+            Backend::Builtin if embed_engine() == dossier_ai_proto::EMBED_LLAMA => format!("builtin:{}@llama", self.cfg.embed_id),
             Backend::Builtin => format!("builtin:{}", self.cfg.embed_id),
             Backend::Ollama => format!("ollama:{}", self.cfg.embed_model),
         }
@@ -452,7 +455,7 @@ impl Ai {
     fn embed_spec(&self) -> Result<dossier_ai_proto::EmbedSpec> {
         let m = self.entry(&self.cfg.embed_id)?;
         let path = |k: &str| models::file_path(m, k).map(|p| p.display().to_string()).ok_or_else(|| Error::Ai(format!("{} is not downloaded yet", m.name)));
-        Ok(dossier_ai_proto::EmbedSpec { gguf: path("model")?, tokenizer: path("tokenizer")?, max_tokens: m.n_ctx as usize })
+        Ok(dossier_ai_proto::EmbedSpec { gguf: path("model")?, tokenizer: path("tokenizer")?, max_tokens: m.n_ctx as usize, engine: embed_engine().into(), gpu_layers: None })
     }
 
     fn builtin_complete(&self, role: Role, messages: &[Value], tools: Option<&Value>, format: Option<&Value>, max_tokens: u32, temperature: f32) -> Result<Value> {
@@ -522,6 +525,18 @@ impl Ai {
             None
         };
         AiStatus { backend: Backend::Builtin, reachable: helper, models, text_ready: helper && text, vision_ready: helper && vision, embed_ready: helper && embed, error }
+    }
+}
+
+/// The runtime of built-in embeddings: llama.cpp when the helper runs on a GPU, else candle
+/// (the CPU path measured in stage 1). `DOSSIER_AI_EMBED=llama|candle` overrides it (benchmarks).
+pub fn embed_engine() -> &'static str {
+    use dossier_ai_proto::{EMBED_CANDLE, EMBED_LLAMA};
+    match std::env::var("DOSSIER_AI_EMBED").as_deref() {
+        Ok("llama") => EMBED_LLAMA,
+        Ok("candle") => EMBED_CANDLE,
+        _ if system::helper_has_gpu() => EMBED_LLAMA,
+        _ => EMBED_CANDLE,
     }
 }
 

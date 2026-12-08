@@ -27,11 +27,20 @@ pub struct ModelsView {
     /// The helper program is installed (without it the built-in AI cannot run).
     pub helper: bool,
     pub downloading: Vec<String>,
+    /// Built-in search embeddings run on `llama` (llama.cpp, GPU) or `candle` (CPU).
+    pub embed_engine: &'static str,
 }
 
 #[tauri::command]
 pub async fn ai_models() -> Res<ModelsView> {
-    tauri::async_runtime::spawn_blocking(|| ModelsView { models: models::list(), dir: models::dir().display().to_string(), helper: dossier_core::ai::builtin::helper_path().is_some(), downloading: downloading() }).await.map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(|| ModelsView { models: models::list(), dir: models::dir().display().to_string(), helper: dossier_core::ai::builtin::helper_path().is_some(), downloading: downloading(), embed_engine: dossier_core::ai::embed_engine() }).await.map_err(|e| e.to_string())
+}
+
+/// This PC's memory and the GPUs the built-in AI can use, for "does this model fit" hints.
+/// The first call runs the helper once (`--devices`); later calls are instant.
+#[tauri::command]
+pub async fn ai_system() -> Res<dossier_core::ai::system::SystemInfo> {
+    tauri::async_runtime::spawn_blocking(dossier_core::ai::system::info).await.map_err(|e| e.to_string())
 }
 
 /// `ai-model` event: progress and the end of a download.
