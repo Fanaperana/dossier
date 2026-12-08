@@ -57,3 +57,64 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       # Tests that need Ollama skip themselves when it is not running (it is not on CI).
       - run: cargo test --workspace
+
+  # The built-in AI helper (crates/ai-helper, its own workspace). It depends on the private repo
+  # Fanaperana/llm-runtime, read with a deploy key in the LLM_RUNTIME_SSH_KEY secret. Without
+  # the secret (forks, or before the owner adds it) the helper jobs are skipped with a notice.
+  ai-helper-key:
+    name: ai-helper (secret check)
+    runs-on: ubuntu-22.04
+    outputs:
+      has_key: ${{ steps.check.outputs.has_key }}
+    steps:
+      - id: check
+        env:
+          KEY: ${{ secrets.LLM_RUNTIME_SSH_KEY }}
+        run: |
+          if [ -n "$KEY" ]; then
+            echo "has_key=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_key=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=ai-helper skipped::The LLM_RUNTIME_SSH_KEY secret is not set, so the helper (which needs the private repo Fanaperana/llm-runtime) is not built or tested. Add a read-only deploy key to llm-runtime and its private key as this secret (README, section CI)."
+          fi
+
+  ai-helper:
+    name: ai-helper (${{ matrix.os }}, CPU)
+    needs: ai-helper-key
+    if: needs.ai-helper-key.outputs.has_key == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    env:
+      CARGO_TERM_COLOR: always
+      # Cargo fetches the private git dependency with the git CLI, over ssh (below).
+      CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target/ai
+    steps:
+      - uses: actions/checkout@v4
+      - uses: webfactory/ssh-agent@v0.10.0
+        with:
+          ssh-private-key: ${{ secrets.LLM_RUNTIME_SSH_KEY }}
+      - name: Read llm-runtime over ssh (CI only)
+        shell: bash
+        run: git config --global url."git@github.com:Fanaperana/".insteadOf "https://github.com/Fanaperana/"
+      - name: Linux build dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y cmake clang libclang-dev
+      - name: libclang for bindgen (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: echo "LIBCLANG_PATH=C:\\Program Files\\LLVM\\bin" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: actions/cache@v4
+        with:
+          path: target/ai
+          key: ai-helper-cpu-${{ runner.os }}-${{ hashFiles('crates/ai-helper/Cargo.lock') }}
+          restore-keys: ai-helper-cpu-${{ runner.os }}-
+      - run: cargo clippy --release --manifest-path crates/ai-helper/Cargo.toml --all-targets -- -D warnings
+      # Tests that need a real model skip themselves (no models on CI).
+      - run: cargo test --release --manifest-path crates/ai-helper/Cargo.toml

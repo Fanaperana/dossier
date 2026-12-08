@@ -21,15 +21,37 @@ jobs:
         include:
           - os: windows-latest
             label: Windows x64 (NSIS .exe and .msi)
+            ai: vulkan
           - os: macos-latest
             label: macOS Apple silicon (.dmg)
+            ai: metal
           - os: ubuntu-22.04
             label: Linux x64 (AppImage and .deb)
+            ai: vulkan
     runs-on: ${{ matrix.os }}
     env:
       TESSERACT_RS_CACHE_DIR: ${{ github.workspace }}/.tesseract-rs
+      # The built-in AI helper reads the private repo Fanaperana/llm-runtime with the git CLI over ssh.
+      CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
     steps:
       - uses: actions/checkout@v4
+
+      # The helper (built-in AI) is part of every installer: without the key there is no release.
+      - name: Check the llm-runtime key
+        shell: bash
+        env:
+          KEY: ${{ secrets.LLM_RUNTIME_SSH_KEY }}
+        run: |
+          if [ -z "$KEY" ]; then
+            echo "::error title=LLM_RUNTIME_SSH_KEY missing::The built-in AI helper needs the private repo Fanaperana/llm-runtime. Add a read-only deploy key to llm-runtime and its private key as the LLM_RUNTIME_SSH_KEY secret of this repo (README, section CI), then run the release again."
+            exit 1
+          fi
+      - uses: webfactory/ssh-agent@v0.10.0
+        with:
+          ssh-private-key: ${{ secrets.LLM_RUNTIME_SSH_KEY }}
+      - name: Read llm-runtime over ssh (CI only)
+        shell: bash
+        run: git config --global url."git@github.com:Fanaperana/".insteadOf "https://github.com/Fanaperana/"
 
       - name: Linux build dependencies
         if: runner.os == 'Linux'
@@ -58,6 +80,32 @@ jobs:
         run: node scripts/fetch-pdfium.mjs
       - run: pnpm install --frozen-lockfile
 
+      # The built-in AI helper: Vulkan on Windows and Linux (any recent GPU driver runs it),
+      # Metal on macOS. llama.cpp's Vulkan backend needs the SDK (headers, loader, glslc),
+      # bindgen needs libclang, and both need CMake (preinstalled on the runners).
+      - name: Vulkan SDK
+        if: matrix.ai == 'vulkan'
+        uses: jakoch/install-vulkan-sdk-action@v1.8.1
+        with:
+          vulkan_version: latest
+          install_runtime: true
+          cache: true
+          stripdown: true
+      - name: libclang for bindgen (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get install -y libclang-dev
+      - name: libclang for bindgen (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: echo "LIBCLANG_PATH=C:\\Program Files\\LLVM\\bin" >> "$GITHUB_ENV"
+      - uses: actions/cache@v4
+        with:
+          path: target/ai
+          key: ai-helper-${{ matrix.ai }}-${{ runner.os }}-${{ hashFiles('crates/ai-helper/Cargo.lock') }}
+          restore-keys: ai-helper-${{ matrix.ai }}-${{ runner.os }}-
+      - name: Build the AI helper (sidecar)
+        run: node scripts/build-ai-helper.mjs --${{ matrix.ai }}
+
       # Windows: nsis + msi, macOS: app + dmg, Linux: AppImage + deb (src-tauri/tauri.<os>.conf.json).
       # On a tag, tauri-action creates the release (once) and uploads this system's installers to it.
       - uses: tauri-apps/tauri-action@v0
@@ -65,6 +113,8 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tauriScript: pnpm tauri
+          # Bundles src-tauri/binaries/dossier-ai-<triple> next to the app.
+          args: --config src-tauri/tauri.sidecar.conf.json
           tagName: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
           releaseName: Dossier ${{ github.ref_name }}
           releaseDraft: false
@@ -77,7 +127,7 @@ jobs:
             - **macOS (Apple silicon)**: open the `.dmg` and drag Dossier to Applications. The app is not signed or notarized yet: the first time, right-click Dossier → *Open*, or run `xattr -dr com.apple.quarantine /Applications/Dossier.app`.
             - **Linux**: install the `.deb` (`sudo apt install ./Dossier_*_amd64.deb`) or make the `.AppImage` executable and run it. For iPhone (HEIC) photos install `libheif1`.
 
-            **Local AI (optional, recommended)**: install [Ollama](https://ollama.com) and run `ollama pull qwen3-vl:8b-instruct`, `ollama pull qwen3:8b` and `ollama pull nomic-embed-text`. Without it, Dossier sorts files by keywords.
+            **Local AI**: built in. On first start, Home and Settings → Local AI offer to download the models (about 6.4 GB, from Hugging Face, checked by SHA-256); the AI then runs on this PC only. Without them, Dossier sorts files by keywords. Your own Ollama still works (Settings → Local AI → Ollama).
 
             The user manual is in `docs/manual/` in the repository. Known limits are listed in the README.
 
