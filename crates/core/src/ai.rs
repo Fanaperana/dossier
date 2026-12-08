@@ -455,7 +455,7 @@ impl Ai {
     fn embed_spec(&self) -> Result<dossier_ai_proto::EmbedSpec> {
         let m = self.entry(&self.cfg.embed_id)?;
         let path = |k: &str| models::file_path(m, k).map(|p| p.display().to_string()).ok_or_else(|| Error::Ai(format!("{} is not downloaded yet", m.name)));
-        Ok(dossier_ai_proto::EmbedSpec { gguf: path("model")?, tokenizer: path("tokenizer")?, max_tokens: m.n_ctx as usize, engine: embed_engine().into(), gpu_layers: None })
+        Ok(dossier_ai_proto::EmbedSpec { gguf: path("model")?, tokenizer: path("tokenizer")?, max_tokens: m.n_ctx as usize, engine: embed_engine().into(), gpu_layers: embed_gpu_layers() })
     }
 
     fn builtin_complete(&self, role: Role, messages: &[Value], tools: Option<&Value>, format: Option<&Value>, max_tokens: u32, temperature: f32) -> Result<Value> {
@@ -538,6 +538,12 @@ pub fn embed_engine() -> &'static str {
         _ if system::helper_has_gpu() => EMBED_LLAMA,
         _ => EMBED_CANDLE,
     }
+}
+
+/// GPU layers of the llama.cpp embedding model (`None`: all). `DOSSIER_AI_EMBED_GPU_LAYERS`
+/// overrides it (benchmarks).
+fn embed_gpu_layers() -> Option<u32> {
+    std::env::var("DOSSIER_AI_EMBED_GPU_LAYERS").ok().and_then(|v| v.parse().ok())
 }
 
 /// GPU layer counts tried, most first, when a model does not fit (`None`: all layers).
