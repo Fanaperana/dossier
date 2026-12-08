@@ -9,7 +9,7 @@ For one person (or a family) who is tired of searching for the same documents ag
 **Highlights**
 
 - 🔐 **Encrypted, local, yours**: XChaCha20-Poly1305 files, SQLCipher index, Argon2id passphrase plus a recovery key. No account, no cloud.
-- 🤖 **Files itself**: sweep your drives; a local vision model reads IDs, bills and tax forms in any language (Thai included) and fills in type, country, holder, number, dates and tags. 10 of 10 right on the test set.
+- 🤖 **Files itself**: sweep your drives; a built-in local vision model (no Ollama needed) reads IDs, bills and tax forms in any language (Thai included) and fills in type, country, holder, number, dates and tags. 10 of 10 right on the test set.
 - 🔎 **Find in seconds**: keywords, meaning, `#tags`, or "proof of address"; hover any name for a preview; ask questions in plain words with **Ask Dossier**.
 - 📝 **Notion-like pages**: notes with `[[` links to documents and pages, backlinks, related items and AI writing.
 - 🧾 **PDF editor**: pages, signature, true redaction, and form filling from your vault.
@@ -38,7 +38,7 @@ For one person (or a family) who is tired of searching for the same documents ag
 
 - **Sweep**: pick folders or whole drives. Dossier finds photos (JPG, PNG, HEIC, TIFF, WebP), PDFs and Office files (DOCX, XLSX). It skips system, program, code, game and cache folders, icons and huge files. A second sweep reads only new or changed files. Your files are never moved, renamed or changed.
 - **Read**: the PDF text layer first, OCR for photos and scans (Windows OCR on Windows, Tesseract on macOS and Linux and for Thai on Windows without the Thai OCR pack), and a local vision model for scripts OCR misses and for blurred or shaken photos where OCR finds almost nothing. Thai Buddhist-era dates (2570) become Gregorian (2027).
-- **Understand**: a local model in [Ollama](https://ollama.com) names each file and fills in its facts and tags. Photos with no text are skipped without AI. Exact duplicates are found by hash.
+- **Understand**: a local model names each file and fills in its facts and tags. Built in: Dossier runs Qwen3-VL 8B itself in a helper process (`dossier-ai`, llama.cpp), with models downloaded from Hugging Face (pinned, SHA-256 checked; the download screen comes in the next stage). Or use your own [Ollama](https://ollama.com). Photos with no text are skipped without AI. Exact duplicates are found by hash.
 - **Inbox**: found files wait for a yes or no. Press `A` to add, `I` to ignore. Optional: add the files the AI is at least 85% sure about by themselves.
 - **Find**: keyword search (SQLite FTS5), search by meaning (local embeddings), and intent: "proof of address" lists bills, bank statements and other address proofs, newest first. Filter by type, country, tag and status (valid, expiring within 90 days, expired). `Ctrl K` searches from anywhere.
 - **Packs**: checklists for forms (visa, rental, bank KYC, US tax, Thai visa extension, licence renewal, or your own). Dossier picks the best document for each line (still valid, new enough) and exports one merged PDF or a zip with clear names.
@@ -60,7 +60,8 @@ For one person (or a family) who is tired of searching for the same documents ag
 - Files and thumbnails: XChaCha20-Poly1305, one blob per file, named by a keyed hash. The index (facts, text, tags, audit log): SQLCipher.
 - Decrypted bytes go to the window from memory through a custom protocol. Plaintext is written to disk only when you export or save a copy to a place you choose; system folders (Windows, Program Files, Startup) are refused as targets.
 - The vault locks itself after 15 minutes without input (you can change this); background work does not keep it open. Locking is immediate and cancels AI work in progress. With unsaved edits, Dossier warns 30-50 s before and saves them as a version if you do nothing.
-- The AI address must be on this PC (`127.0.0.1`, `localhost` or `[::1]`); proxy settings and redirects are ignored, so requests go only there.
+- The built-in AI runs in a helper process with no network code; it gets only the text and images of the job, never a key, and it is ended when the vault locks (its memory is freed). Model downloads go only to Hugging Face and are checked by size and SHA-256 before use.
+- With your own Ollama, its address must be on this PC (`127.0.0.1`, `localhost` or `[::1]`); proxy settings and redirects are ignored, so requests go only there.
 - Changing the passphrase keeps the same data key: an old copy of the vault (a backup, a synced folder's history) still opens with the old passphrase. **Settings → Also replace the data key** re-encrypts everything under a new key, gives a new recovery key and revokes access tokens; an interrupted rotation leaves the vault openable with either the old or the new secret.
 - After a recovery-key unlock you can set a new passphrase right away.
 - Backups carry a tamper check keyed by the vault's key; the first unlock after a restore refuses a backup changed after it was made.
@@ -72,15 +73,16 @@ For one person (or a family) who is tired of searching for the same documents ag
 ## Requirements
 
 - Windows 10 or 11, macOS 11 or later, or Linux (built and tested on Ubuntu 22.04; needs WebKitGTK 4.1). See [Platforms](#platforms) for what was checked where.
-- For the AI (optional but recommended): [Ollama](https://ollama.com) and about 12 GB of disk for the models. A GPU with 8 GB or more is recommended.
+- For the AI (optional but recommended): about 6.5 GB of disk for the built-in models (Qwen3-VL 8B with its vision projector, 5.8 GB, and Qwen3-Embedding 0.6B, 0.65 GB) and a GPU with 8 GB or more. The models are not in the installer yet (stage 2 adds the download screen); for now, from a checkout:
 
   ```
-  ollama pull qwen3-vl:8b-instruct
-  ollama pull qwen3:8b
-  ollama pull nomic-embed-text
+  cd crates/ai-helper && CARGO_TARGET_DIR=../../target/ai cargo build --release --features cuda   # or vulkan, metal, none = CPU
+  cd ../.. && cargo run --release -p dossier-core --example models -- download qwen3-vl-8b-instruct
+  cargo run --release -p dossier-core --example models -- download qwen3-embedding-0.6b
   ```
 
-  Use the `-instruct` vision model. The plain `qwen3-vl:8b` tag is a thinking model: it ignores `think: false` and spends hundreds of tokens before it answers.
+  Or use your own [Ollama](https://ollama.com) (Settings → AI engine → My own Ollama) with `qwen3-vl:8b-instruct`, `qwen3:8b` and `nomic-embed-text`. Use the `-instruct` vision model: the plain `qwen3-vl:8b` tag is a thinking model.
+- To build the AI helper: LLVM (libclang, for bindgen) and, for `--features cuda`, the CUDA toolkit (built here with 13.1; set `CMAKE_CUDA_ARCHITECTURES` to your GPU for a faster build). The first build compiles llama.cpp (about 22 min with CUDA).
 - To build, on every OS: Rust (stable, 2024 edition), Node 22, pnpm, CMake and a C++ compiler (Tesseract is compiled from source once).
   - Windows: the Visual Studio C++ build tools and Strawberry Perl (for the vendored OpenSSL of SQLCipher).
   - macOS: the Xcode command line tools and CMake (`xcode-select --install`, `brew install cmake`).
@@ -139,12 +141,17 @@ sources ─▶ sweep (paths, sizes) ─▶ queue ─▶ read (text layer / OCR /
 ## Project layout
 
 ```
+crates/ai-helper/   dossier-ai: the built-in AI process (llama.cpp + mtmd, Qwen3-Embedding on candle);
+                    its own Cargo workspace
+crates/ai-proto/    the JSON-lines protocol between the app and dossier-ai
 crates/core/        vault, crypto, index, sweep, extraction, AI, search, packs, export, tokens,
                     pages and links, file versions, assistant, live folder watcher
   src/platform/     reading files on each OS: OCR, image decoding, PDF pages (pdfium, Tesseract,
                     WinRT on Windows, ImageIO on macOS, image + libheif on Linux)
-  examples/         sweep_bench (filing accuracy), ask_bench (assistant), understand_one (one file),
-                    pdf_peek (render an export)
+  src/ai/           the two AI backends, models.json (pinned model registry), downloads, the helper client
+  examples/         sweep_bench (filing accuracy), ask_bench (assistant), search_eval (search quality),
+                    models (list, download, import), understand_one (one file), pdf_peek (render an export)
+evals/search.jsonl  search queries (English and Thai) with the expected fixture documents
 crates/mcp/         MCP server (axum) for delegated access, with tests
 crates/pure/        the security and data rules as dependency-free functions, with Kani proofs
 src-tauri/          Tauri v2 shell: commands, dossier:// protocol, auto-lock, MCP host
@@ -163,12 +170,14 @@ docs/TEST-PLAN.md   the user test plan; results in docs/test-runs/
 ## Tests and measurements
 
 ```
-cargo test --workspace                                   # 107 core (incl. property tests), 7 MCP, 7 model, 6 pure, 5 app
+cargo test --workspace                                   # 123 core (incl. property tests), 7 MCP, 7 model, 6 pure, 5 app, 2 protocol
+cargo test --release --manifest-path crates/ai-helper/Cargo.toml --features cuda   # the AI helper
 cargo clippy --workspace --all-targets -- -D warnings
 pnpm typecheck
 node scripts/fixtures/make.mjs                           # 13 fake files: IDs (US, Thai), licence, W-2, bills,
-cargo run -p dossier-core --example sweep_bench -- tmp/fixtures   # scan-only PDF, DOCX, duplicate, junk
-cargo run -p dossier-core --example ask_bench -- tmp/fixtures     # 5 questions to Ask Dossier
+cargo run --release -p dossier-core --example sweep_bench -- tmp/fixtures --backend builtin   # scan-only PDF, DOCX, duplicate, junk
+cargo run --release -p dossier-core --example ask_bench -- tmp/fixtures --brains qwen3-vl-8b-instruct,qwen3.5-4b   # 10 checked questions
+cargo run --release -p dossier-core --example search_eval -- tmp/fixtures   # hit@1 and MRR of evals/search.jsonl
 node scripts/fixtures/make-photos.mjs                    # phone-photo versions (blur, motion, glare...), then:
 cargo run --release -p dossier-core --example sweep_bench -- tmp/fixtures-photos --by-folder
 cargo run --release -p dossier-core --example xplat_smoke -- tmp/fixtures      # reading works on this OS
@@ -201,7 +210,19 @@ of the tag `tax`, and `[[[[file:x]]` not read as a link.
 
 End-to-end UI tests drive the real window from the user's side with the [Tauri MCP server](https://github.com/hypothesi/mcp-server-tauri): run `pnpm dev:app` (it loads `tauri-plugin-mcp-bridge`, debug builds only, bound to 127.0.0.1), then connect an MCP client to port 9223. `scripts/ui-tour*.mjs` do the same over the WebView2 debug port.
 
-Results on 2026-12-04 (RTX 3060 12 GB, `qwen3-vl:8b-instruct` + `qwen3:8b`):
+Built-in AI on 2026-12-07 (RTX 3060 12 GB, Qwen3-VL 8B Q4_K_M for vision and answers, Qwen3-Embedding 0.6B;
+details and the choices behind them in `docs/decisions/builtin-ai.md`):
+
+| Measure | Result |
+| --- | --- |
+| Type, country and expiry all right | 10 of 10 documents (junk 2 of 2 skipped, twin found) |
+| Time per file (sweep, OCR, AI) | 6.8 s (8.4 s with a cold model load) |
+| Phone photos, 13 kinds of damage, 143 files: type / all three right | 76% / 52%, 11.8 s per file |
+| Search, 23 queries (4 Thai): hit@1 / MRR | 91% / 0.957 (keywords alone: 70% / 0.739) |
+| Ask Dossier, 10 questions with checked facts | 7 of 10, 2.4 s each (Qwen3.5 4B as the brain: 9 of 10, 2.4 s) |
+| Download of the default models | 6.8 GB in about 2 min, SHA-256 checked |
+
+Results on 2026-12-04 with Ollama (RTX 3060 12 GB, `qwen3-vl:8b-instruct` + `qwen3:8b`):
 
 | Measure | Result |
 | --- | --- |
@@ -259,6 +280,7 @@ Installer sizes (measured): Windows NSIS 15.3 MB, MSI 19.7 MB (program 36.9 MB);
 - macOS has not been run by hand: it is built and tested on CI only. The macOS app is not signed or notarized.
 - Linux reads HEIC photos only when libheif is installed (`libheif1`; the .deb recommends it).
 - On Windows without the Thai OCR pack, every photo and scanned page is also read by Tesseract (about 0.2 to 0.4 s more per page) so that Thai is not missed.
+- The built-in AI needs the helper built from source for now (no installer packaging yet), and only the CUDA build was run; Vulkan and Metal builds are wired but not built. A GPU with less free memory runs part of the model on the CPU, 2 to 4 times slower. Embeddings run on the CPU: 4.5 s per document in the background, 0.7 s per search.
 - The vision pass for blurred photos costs one more call to the vision model (about 5 s on an RTX 3060) per photo where OCR finds almost no text. Motion-blurred photos still lose most expiry dates and countries.
 - Password-protected PDFs are read after you enter the password (Inbox → Errors, or the document panel); the password is kept in memory only and forgotten on lock. They are not merged into PDF exports (listed with a clear reason).
 - In a merged PDF export, Office files become plain text pages in an embedded Noto Sans Thai font (Latin and Thai, Thai not shaped). Other scripts, such as Cyrillic or Chinese, show as `?`. The zip export keeps the original files.
