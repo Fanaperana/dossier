@@ -1,10 +1,11 @@
-import { CircleAlert, CircleCheck, LoaderCircle, Monitor, Moon, Sun } from 'lucide-react';
+import { LoaderCircle, Monitor, Moon, Sun } from 'lucide-react';
 import { DicewarePicker } from '@/components/diceware';
 import { useEffect, useState, type ReactNode } from 'react';
 import { BackupCard } from '@/components/backup';
 import { RecoveryKeyBox } from '@/components/secret';
-import { Button, Dialog, Field, Input, Pill, Select, Switch } from '@/components/ui';
-import { api, type AiBackend, type AiConfig, type AiStatus, type AppSettings, type AuditEntry, type ModelsView } from '@/lib/api';
+import { Button, Dialog, Input, Pill, Select, Switch } from '@/components/ui';
+import { api, type AppSettings, type AuditEntry } from '@/lib/api';
+import { LocalAiSettings } from '@/components/local-ai';
 import { useApp } from '@/lib/store';
 import { setTheme, storedTheme, type Theme } from '@/lib/theme';
 import { useToast } from '@/lib/toast';
@@ -34,31 +35,15 @@ function Row({ label, hint, children }: { label: string; hint?: ReactNode; child
   );
 }
 
-function ModelState({ ok, name }: { ok: boolean | undefined; name: string }) {
-  if (ok === undefined) return null;
-  return ok ? (
-    <Pill tone="green" icon={CircleCheck}>installed</Pill>
-  ) : (
-    <span className="flex items-center gap-1.5">
-      <Pill tone="amber" icon={CircleAlert}>missing</Pill>
-      <code className="rounded bg-code px-1 font-mono text-[11px]">ollama pull {name}</code>
-    </span>
-  );
-}
-
 export function SettingsPage() {
   const { info, meta } = useApp();
   const toast = useToast();
-  const [ai, setAi] = useState<AiConfig | null>(null);
   const [app, setApp] = useState<AppSettings | null>(null);
   const [autoImport, setAutoImport] = useState(false);
   const [watch, setWatch] = useState(false);
   const [lastBackup, setLastBackup] = useState<string | null>(null);
   const [disk, setDisk] = useState(info.disk_bytes);
   useEffect(() => void api.lockState().then((l) => l.info && setDisk(l.info.disk_bytes)), []);
-  const [status, setStatus] = useState<AiStatus | null>(null);
-  const [models, setModels] = useState<ModelsView | null>(null);
-  const [checking, setChecking] = useState(false);
   const [theme, setThemeState] = useState<Theme>(storedTheme());
   const [pw, setPw] = useState({ current: '', next: '', again: '' });
   const [pwBusy, setPwBusy] = useState(false);
@@ -70,36 +55,15 @@ export function SettingsPage() {
     setNewKey(null);
   };
 
-  const check = async () => {
-    setChecking(true);
-    try {
-      setStatus(await api.aiStatus());
-      setModels(await api.aiModels());
-    } finally {
-      setChecking(false);
-    }
-  };
   useEffect(() => {
     void api.settings().then((s) => {
-      setAi(s.ai);
       setApp(s.app);
       setAutoImport(s.auto_import);
       setWatch(s.watch);
       setLastBackup(s.last_backup);
     });
-    void check();
   }, []);
 
-  const saveAi = async (next: AiConfig) => {
-    setAi(next);
-    try {
-      await api.setAi(next);
-      void check();
-    } catch (e) {
-      toast(message(e), 'error');
-      void api.settings().then((s) => setAi(s.ai));
-    }
-  };
   const saveApp = async (next: AppSettings) => {
     if (!Number.isInteger(next.mcp_port) || next.mcp_port < 1024 || next.mcp_port > 65535) {
       toast('The port must be a whole number from 1024 to 65535.', 'error');
@@ -122,67 +86,9 @@ export function SettingsPage() {
         <h1 className="font-heading text-[14px] font-bold">Settings</h1>
       </header>
       <div className="mx-auto max-w-[760px] space-y-5 px-8 py-6">
-        {ai && (
-          <Card title="Local AI" description="The AI on this PC reads each file and fills in type, country, holder, dates and tags. Documents are never sent anywhere else.">
-            <Row label="Use local AI" hint="Off: files are sorted by keywords only.">
-              <Switch checked={ai.enabled} onChange={(v) => void saveAi({ ...ai, enabled: v })} label="Use local AI" />
-            </Row>
-            <Row label="AI engine" hint="Built-in runs Dossier's own models and needs no other program. Ollama uses models you run yourself.">
-              <Select
-                value={ai.backend ?? 'auto'}
-                onChange={(e) => void saveAi({ ...ai, backend: e.target.value === 'auto' ? null : (e.target.value as AiBackend) })}
-                className="w-48"
-              >
-                <option value="auto">Automatic</option>
-                <option value="builtin">Built-in</option>
-                <option value="ollama">My own Ollama</option>
-              </Select>
-            </Row>
-            {status?.backend === 'builtin' && models && (
-              <div className="space-y-1 text-[12.5px]">
-                {models.models.map((m) => (
-                  <div key={m.id} className="flex items-center gap-2">
-                    <span className="flex-1">
-                      {m.name} <span className="text-faint">({m.roles.join(', ')}, {bytes(m.size)})</span>
-                    </span>
-                    {m.installed ? <Pill tone="green" icon={CircleCheck}>{m.linked ? 'linked' : 'installed'}</Pill> : <Pill tone="amber" icon={CircleAlert}>not downloaded</Pill>}
-                  </div>
-                ))}
-              </div>
-            )}
-            {status?.backend !== 'builtin' && (
-              <>
-                <Field label="Ollama address" hint="Only addresses on this PC are accepted.">
-                  <Input value={ai.url} onChange={(e) => setAi({ ...ai, url: e.target.value })} onBlur={() => void saveAi(ai)} className="font-mono" />
-                </Field>
-                {(
-                  [
-                    ['vision_model', 'Vision model', 'Reads photos and scans directly, including Thai and other scripts that OCR misses.', status?.vision_ready],
-                    ['text_model', 'Text model', 'Used when there is no page image (Office files) or no vision model.', status?.text_ready],
-                    ['embed_model', 'Search model', 'Lets search find documents by meaning, not only by words.', status?.embed_ready],
-                  ] as const
-                ).map(([key, label, hint, ok]) => (
-                  <Field key={key} label={label} hint={hint}>
-                    <div className="flex items-center gap-2">
-                      <Input list="ollama-models" value={ai[key]} onChange={(e) => setAi({ ...ai, [key]: e.target.value })} onBlur={() => void saveAi(ai)} className="w-56 font-mono" />
-                      <ModelState ok={status?.reachable ? ok : undefined} name={ai[key]} />
-                    </div>
-                  </Field>
-                ))}
-                <datalist id="ollama-models">
-                  {status?.models.map((m) => (
-                    <option key={m} value={m} />
-                  ))}
-                </datalist>
-              </>
-            )}
-            <div className="flex items-center gap-2 text-[12.5px]">
-              {checking ? <LoaderCircle className="size-4 animate-spin text-faint" /> : status?.reachable && !status.error ? <CircleCheck className="size-4 text-green" /> : <CircleAlert className="size-4 text-red" />}
-              <span className="flex-1 text-muted-foreground">{!status ? 'Checking…' : status.backend === 'builtin' && status.reachable && !status.error ? `Built-in AI with ${plural(status.models.length, 'model')} installed.` : status.reachable && !status.error ? `Ollama is running with ${status.models.length} models.` : (status.error ?? 'Local AI is not running. Start Ollama, or turn local AI off.')}</span>
-              <Button onClick={() => void check()}>Check again</Button>
-            </div>
-          </Card>
-        )}
+        <Card title="Local AI" description="The AI on this PC reads each file and fills in type, country, holder, dates and tags, answers in Ask Dossier and finds documents by meaning. Documents are never sent anywhere else.">
+          <LocalAiSettings />
+        </Card>
 
         <Card title="Autopilot" description="Let Dossier organize by itself: new files in your sources are read as soon as they appear, and sure ones are filed without asking.">
           <Row label="Watch sources live" hint="New or changed files in your source folders are read within seconds, without a sweep.">

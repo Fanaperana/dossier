@@ -2,6 +2,7 @@ import { ArrowRight, FileArchive, CalendarClock, CalendarX2, Check, FolderSearch
 import { useEffect, useState, type ReactNode } from 'react';
 import { createBackup } from '@/components/backup';
 import { DocHover } from '@/components/hover-preview';
+import { HomeAiSetup } from '@/components/local-ai';
 import { pickFiles } from '@/components/sidebar';
 import { Button, Pill, SectionLabel, toneText } from '@/components/ui';
 import { api, fileUrl, type DocSummary, type PackCheck } from '@/lib/api';
@@ -83,6 +84,7 @@ export function HomePage() {
           />
         </form>
 
+        <HomeAiSetup />
         {needsBackup && (
           <div className="mt-4 flex items-center gap-3 rounded-lg border border-amber/40 bg-amber-soft px-3 py-2 text-[13px]">
             <FileArchive className="size-4 shrink-0 text-amber" />
@@ -112,7 +114,7 @@ export function HomePage() {
               Pick folders or whole drives. Dossier looks for photos, scans, PDFs and Office files, and skips system, app and code folders.
             </Step>
             <Step n={2} done={facets.inbox > 0 || (progress?.done ?? 0) > 0} title="Let the local AI read them">
-              OCR reads the text. Your local model ({'Ollama'}) names each file, finds the country, the holder and the dates. Nothing leaves this PC.
+              OCR reads the text. The local AI on this PC names each file, finds the country, the holder and the dates. Nothing leaves this PC.
             </Step>
             <Step n={3} done={false} title="Review the Inbox" action={<Button size="md" onClick={() => go({ name: 'inbox' })}><Inbox /> Inbox</Button>}>
               Add what you want to keep. Each file is copied into the vault, encrypted. Your originals are not moved or changed.

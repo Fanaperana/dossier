@@ -9,6 +9,7 @@ import { setTheme } from '@/lib/theme';
 import { GROUP_TONE, iconByName } from '@/lib/meta';
 import { useApp, type Route } from '@/lib/store';
 import { cn, modKey, plural, shortPath } from '@/lib/utils';
+import { AiDownloadStatus } from './local-ai';
 import { Kbd, tagTone, toneText } from './ui';
 
 function NavItem({ icon, label, count, active, onClick, trailing, depth = 0 }: { icon: ReactNode; label: ReactNode; count?: number; active?: boolean; onClick(): void; trailing?: ReactNode; depth?: number }) {
@@ -187,6 +188,7 @@ export function Sidebar({ onSearch }: { onSearch(): void }) {
           </Section>
         )}
       </div>
+      <AiDownloadStatus />
       <WorkerStatus />
       <div className="flex items-center gap-px border-t border-border p-2">
         <button onClick={() => void pickFiles()} className="flex h-7 flex-1 items-center gap-2 rounded-md px-2 text-[13px] text-muted-foreground hover:bg-hover hover:text-foreground">

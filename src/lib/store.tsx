@@ -3,6 +3,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { LoaderCircle, Save, Timer } from 'lucide-react';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button, Dialog } from '@/components/ui';
+import { startDownloads } from './downloads';
 import { api, type Country, type DocFilter, type DocType, type Facets, type Meta, type Progress, type VaultInfo } from './api';
 
 export type Route =
@@ -134,6 +135,7 @@ export function AppProvider({ info, meta, onLock, children }: { info: VaultInfo;
   }, [version, inboxVersion]);
 
   useEffect(() => {
+    startDownloads();
     void api.progress().then(setProgress);
     const offs = [
       listen<Progress>('jobs', (e) => setProgress(e.payload)),

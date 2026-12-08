@@ -301,6 +301,23 @@ export interface ModelsView {
   /** The helper program (dossier-ai) is installed. */
   helper: boolean;
   downloading: string[];
+  /** Built-in search embeddings run on llama.cpp (GPU) or candle (CPU). */
+  embed_engine: 'llama' | 'candle';
+}
+
+export interface Gpu {
+  name: string;
+  vram_total: number;
+  vram_free: number;
+  integrated: boolean;
+}
+
+/** This PC's memory and the GPUs the built-in AI can use. */
+export interface SystemInfo {
+  ram_total: number;
+  gpus: Gpu[];
+  /** cuda, vulkan, metal or cpu; null without the helper program. */
+  helper_backend: string | null;
 }
 
 /** The `ai-model` event. */
@@ -514,6 +531,7 @@ export const api = {
   /** Import a model file (copied, or used where it is with link). Returns the model id. */
   aiModelImport: (path: string, link: boolean) => invoke<string>('ai_model_import', { path, link }),
   aiModelDelete: (id: string) => invoke<void>('ai_model_delete', { id }),
+  aiSystem: () => invoke<SystemInfo>('ai_system'),
   touch: () => invoke<void>('touch'),
   /** Tell the core the UI has unsaved edits, so auto-lock warns first (`locking-soon`). */
   setUnsaved: (unsaved: boolean) => invoke<void>('set_unsaved', { unsaved }),
