@@ -898,6 +898,7 @@ dependencies = [
 [[package]]
 name = "llama-cpp-sys-2"
 version = "0.1.161"
+source = "git+https://github.com/Fanaperana/llm-runtime#dbf2cd26598bb73faccf81451442773b1cde9cfb"
 dependencies = [
  "bindgen",
  "cc",
@@ -910,6 +911,7 @@ dependencies = [
 [[package]]
 name = "llm-runtime"
 version = "0.1.161"
+source = "git+https://github.com/Fanaperana/llm-runtime#dbf2cd26598bb73faccf81451442773b1cde9cfb"
 dependencies = [
  "llama-cpp-2",
 ]

@@ -19,8 +19,8 @@ dossier-ai-proto = { path = "../ai-proto" }
 base64 = "0.23.1"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
-# Shared, pinned llama.cpp (E:\CODE\llm-runtime, mtmd always on), also used by Steve.
-llama-cpp-2 = { package = "llm-runtime", path = "../../../llm-runtime" }
+# Shared, pinned llama.cpp (github.com/Fanaperana/llm-runtime, mtmd always on), also used by Steve.
+llama-cpp-2 = { package = "llm-runtime", git = "https://github.com/Fanaperana/llm-runtime" }
 # Qwen3-Embedding on candle (pure Rust): only the text model, loaded from local files, no hub client.
 fastembed = { version = "7.8.0", default-features = false, features = ["qwen3-text", "fancy-regex"] }
 candle-core = "0.11"
@@ -38,7 +38,7 @@ metal = ["llama-cpp-2/metal"]
 
 # llm-runtime's llama.cpp copy: the same files as Steve's, so both link one prebuilt build.
 [patch.crates-io]
-llama-cpp-sys-2 = { path = "../../../llm-runtime/llama-cpp-sys-2" }
+llama-cpp-sys-2 = { git = "https://github.com/Fanaperana/llm-runtime" }
 
 [profile.release]
 opt-level = 3
