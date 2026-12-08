@@ -247,20 +247,68 @@ export interface Meta {
   ocr_languages: string[];
 }
 
+export type AiBackend = 'builtin' | 'ollama';
+
 export interface AiConfig {
   enabled: boolean;
+  /** null: built-in when its models are installed, else Ollama. */
+  backend?: AiBackend | null;
+  /** Ollama ("Use my own Ollama"). */
   url: string;
   text_model: string;
   vision_model: string;
   embed_model: string;
+  /** Built-in: registry model ids per role. */
+  vision_id: string;
+  brain_id: string;
+  embed_id: string;
 }
 
 export interface AiStatus {
+  /** The backend in use (after the automatic choice). */
+  backend: AiBackend;
   reachable: boolean;
   models: string[];
   text_ready: boolean;
   vision_ready: boolean;
   embed_ready: boolean;
+  error: string | null;
+}
+
+export type ModelRole = 'vision' | 'brain' | 'embed';
+
+/** A model of the built-in AI (registry entry and what is on disk). */
+export interface ModelInfo {
+  id: string;
+  name: string;
+  roles: ModelRole[];
+  license: string;
+  notes: string;
+  /** Bytes to download (all files). */
+  size: number;
+  min_ram_gb: number;
+  min_vram_gb: number;
+  installed: boolean;
+  /** Bytes on disk now, partial downloads included. */
+  have: number;
+  /** Used where it is (linked), not copied. */
+  linked: boolean;
+}
+
+export interface ModelsView {
+  models: ModelInfo[];
+  dir: string;
+  /** The helper program (dossier-ai) is installed. */
+  helper: boolean;
+  downloading: string[];
+}
+
+/** The `ai-model` event. */
+export interface ModelEvent {
+  id: string;
+  state: 'downloading' | 'done' | 'failed' | 'cancelled';
+  have: number;
+  total: number;
   error: string | null;
 }
 
@@ -459,6 +507,13 @@ export const api = {
   setAi: (ai: AiConfig) => invoke<void>('settings_set_ai', { ai }),
   setApp: (settings: AppSettings) => invoke<void>('settings_set_app', { settings }),
   aiStatus: () => invoke<AiStatus>('ai_status'),
+  aiModels: () => invoke<ModelsView>('ai_models'),
+  /** Starts in the background; progress and the end come as `ai-model` events (ModelEvent). */
+  aiModelDownload: (id: string) => invoke<void>('ai_model_download', { id }),
+  aiModelCancel: (id: string) => invoke<void>('ai_model_cancel', { id }),
+  /** Import a model file (copied, or used where it is with link). Returns the model id. */
+  aiModelImport: (path: string, link: boolean) => invoke<string>('ai_model_import', { path, link }),
+  aiModelDelete: (id: string) => invoke<void>('ai_model_delete', { id }),
   touch: () => invoke<void>('touch'),
   /** Tell the core the UI has unsaved edits, so auto-lock warns first (`locking-soon`). */
   setUnsaved: (unsaved: boolean) => invoke<void>('set_unsaved', { unsaved }),

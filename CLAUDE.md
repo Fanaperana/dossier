@@ -16,10 +16,11 @@ Encrypted, local-first vault for personal documents. Brief: `docs/BRIEF.md`. Ris
 - Builds need CMake and a C++ compiler: tesseract-rs compiles Tesseract 5 and Leptonica once (about 10 min, cached in the user cache folder) and embeds the fast English and Thai models.
 - File reading (images, OCR, PDF pages) goes through `crates/core/src/platform` only; the per-OS choices are in `docs/decisions/cross-platform-reading.md`. CI (`.github/workflows/ci.yml`) runs the gate on Windows, macOS and Linux.
 - Never write document plaintext to disk outside an export the user starts. No plaintext in logs, errors or the audit log.
-- The AI talks to loopback Ollama only (`ai::is_loopback`). Never add a cloud model path.
+- The AI runs on this PC only: the built-in helper (`crates/ai-helper`, `dossier-ai`, no network code, only the job's text and images, ended at lock) or the user's own loopback Ollama (`ai::is_loopback`). Model downloads go to Hugging Face only, pinned and SHA-256 checked (`ai/models.json`). Never add a cloud model path.
+- The helper is its own Cargo workspace (llama.cpp and candle stay out of the main gate). Build it with `cd crates/ai-helper && CARGO_TARGET_DIR=../../target/ai cargo build --release --features cuda` (or `vulkan`, `metal`, none = CPU); the core finds it in `target/ai/release`, next to the app, or at `DOSSIER_AI_HELPER`. Its tests: the same with `cargo test --release`.
 - Never move, rename or delete a user's original files.
 - New change kinds: add to `Change`, give them an audit name, and add a test.
 - Gate before commit: `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, `pnpm typecheck`.
-- Measure AI changes with `node scripts/fixtures/make.mjs` then `cargo run -p dossier-core --example sweep_bench -- tmp/fixtures`. Fixtures are fake people only.
+- Measure AI changes with `node scripts/fixtures/make.mjs` then `cargo run --release -p dossier-core --example sweep_bench -- tmp/fixtures [--backend builtin|ollama]`; search with `--example search_eval`, the assistant with `--example ask_bench`. Models: `--example models -- list|download <id>|import <file>|link <file>`. Fixtures are fake people only. Decisions and numbers: `docs/decisions/builtin-ai.md`.
 - Run the gate in its own target dir (`CARGO_TARGET_DIR=target/gate`): rust-analyzer and `tauri dev` share `target/` and lock or half-write files there, which shows up as "invalid metadata" or LNK1104.
 - UI tests from the user's side: `pnpm dev:app` (debug-only `tauri-plugin-mcp-bridge` on 127.0.0.1:9223), then the Tauri MCP server. Native file dialogs cannot be driven; call the command the dialog would trigger.

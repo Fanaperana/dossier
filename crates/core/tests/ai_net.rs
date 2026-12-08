@@ -68,7 +68,7 @@ fn ai_ignores_proxy_env() {
 
     // Direct to the configured address, never through the proxy.
     let (ollama, ollama_hits) = server(ok_json(embed));
-    let ai = Ai::new(AiConfig { url: format!("http://127.0.0.1:{ollama}"), ..Default::default() }).unwrap();
+    let ai = Ai::new(AiConfig { url: format!("http://127.0.0.1:{ollama}"), backend: Some("ollama".into()), ..Default::default() }).unwrap();
     let v = ai.embed("passport", true);
     assert_eq!(proxy_hits.load(Ordering::SeqCst), 0, "the AI request went through HTTP_PROXY");
     assert_eq!(ollama_hits.load(Ordering::SeqCst), 1);

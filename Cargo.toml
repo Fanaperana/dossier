@@ -1,5 +1,6 @@
 [workspace]
-members = ["crates/pure", "crates/core", "crates/mcp", "src-tauri", "formal/models"]
+members = ["crates/pure", "crates/ai-proto", "crates/core", "crates/mcp", "src-tauri", "formal/models"]
+exclude = ["crates/ai-helper"]
 resolver = "2"
 
 [workspace.package]

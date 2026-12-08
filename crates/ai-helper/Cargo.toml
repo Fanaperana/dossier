@@ -1,0 +1,48 @@
+# The local AI helper: a separate process that runs all model inference for Dossier.
+# Its own workspace, so the main gate does not compile llama.cpp and candle on every run
+# (docs/decisions/builtin-ai.md). Build commands: CLAUDE.md.
+[package]
+name = "dossier-ai"
+version = "0.1.1"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[workspace]
+
+[[bin]]
+name = "dossier-ai"
+path = "src/main.rs"
+
+[dependencies]
+dossier-ai-proto = { path = "../ai-proto" }
+base64 = "0.23.1"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+# Shared, pinned llama.cpp (E:\CODE\llm-runtime, mtmd always on), also used by Steve.
+llama-cpp-2 = { package = "llm-runtime", path = "../../../llm-runtime" }
+# Qwen3-Embedding on candle (pure Rust): only the text model, loaded from local files, no hub client.
+fastembed = { version = "7.8.0", default-features = false, features = ["qwen3-text", "fancy-regex"] }
+candle-core = "0.11"
+# Images are decoded here (not by mtmd's helper, which falls back to running ffprobe).
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
+
+[features]
+default = []
+# NVIDIA (local development; CUDA toolkit needed). Set CMAKE_CUDA_ARCHITECTURES for a faster build.
+cuda = ["llama-cpp-2/cuda"]
+# Release builds for Windows and Linux (Vulkan SDK needed to build; any recent GPU driver to run).
+vulkan = ["llama-cpp-2/vulkan"]
+# macOS (Apple silicon).
+metal = ["llama-cpp-2/metal"]
+
+# llm-runtime's llama.cpp copy: the same files as Steve's, so both link one prebuilt build.
+[patch.crates-io]
+llama-cpp-sys-2 = { path = "../../../llm-runtime/llama-cpp-sys-2" }
+
+[profile.release]
+opt-level = 3
+strip = true
+
+[profile.dev.package."*"]
+opt-level = 2

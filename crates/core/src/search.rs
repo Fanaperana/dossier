@@ -56,7 +56,10 @@ pub fn keyword(vault: &Vault, q: &str, limit: usize) -> Result<Vec<String>> {
     Ok(rows.collect::<std::result::Result<_, _>>()?)
 }
 
-pub fn semantic(vault: &Vault, qv: &[f32], limit: usize) -> Result<Vec<String>> {
+/// Documents by cosine similarity to `qv`: at least `floor`, and within `band` of the best
+/// (vectors of short documents are all fairly close). The cut-offs belong to the embedding
+/// model (`Ai::semantic_cut`).
+pub fn semantic(vault: &Vault, qv: &[f32], limit: usize, (floor, band): (f32, f32)) -> Result<Vec<String>> {
     let conn = vault.conn()?;
     let mut st = conn.prepare("SELECT id, embedding FROM documents WHERE embedding IS NOT NULL")?;
     let mut scored: Vec<(String, f32)> = st
@@ -66,12 +69,11 @@ pub fn semantic(vault: &Vault, qv: &[f32], limit: usize) -> Result<Vec<String>> 
             let s = cosine(qv, &decode_vec(&b));
             (id, s)
         })
-        .filter(|(_, s)| *s > 0.5)
+        .filter(|(_, s)| *s > floor)
         .collect();
     scored.sort_by(|a, b| b.1.total_cmp(&a.1));
-    // nomic vectors of short documents are all fairly close: keep only the ones near the best.
     let best = scored.first().map(|(_, s)| *s).unwrap_or(0.0);
-    Ok(scored.into_iter().take_while(|(_, s)| *s >= best - 0.06).take(limit).map(|(id, _)| id).collect())
+    Ok(scored.into_iter().take_while(|(_, s)| *s >= best - band).take(limit).map(|(id, _)| id).collect())
 }
 
 /// "proof of address", "address proof", "proof of income" -> types that prove it, newest first.
@@ -123,13 +125,14 @@ pub fn search(vault: &Vault, q: &str, ai: Option<&Ai>) -> Result<Vec<String>> {
     if !tagged.is_empty() {
         lists.insert(0, (tagged, 2.0));
     }
-    // A stopped Ollama answers "no" at once (cached): search then uses keywords only.
+    // A stopped Ollama (or a missing built-in embedding model) answers "no" at once: search
+    // then uses keywords only.
     if let Some(ai) = ai.filter(|a| a.reachable()) {
         let has_vectors: i64 = vault.conn()?.query_row("SELECT count(*) FROM documents WHERE embedding IS NOT NULL", [], |r| r.get(0))?;
         if has_vectors > 0
             && let Ok(qv) = ai.embed(q, true)
         {
-            lists.push((semantic(vault, &qv, 50)?, 0.8));
+            lists.push((semantic(vault, &qv, 50, ai.semantic_cut())?, 0.8));
         }
     }
     let mut score: HashMap<String, f64> = HashMap::new();
@@ -172,7 +175,7 @@ mod tests {
         let pass = crate::docs::insert_for_test(&v, "Passport of Jane", "passport");
         crate::docs::set_embedding(&v, &pass, &[0.1, 0.2]).unwrap();
         let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-        let ai = Ai::new(crate::ai::AiConfig { url: format!("http://127.0.0.1:{port}"), ..Default::default() }).unwrap();
+        let ai = Ai::new(crate::ai::AiConfig { url: format!("http://127.0.0.1:{port}"), backend: Some("ollama".into()), ..Default::default() }).unwrap();
         assert_eq!(search(&v, "passport", Some(&ai)).unwrap(), vec![pass.clone()]);
         let t = std::time::Instant::now();
         for _ in 0..5 {

@@ -1,5 +1,9 @@
-//! Local AI through Ollama: document understanding (vision or text model) and embeddings.
-//! Only loopback addresses are allowed, so documents never leave the PC.
+//! Local AI: document understanding (vision or text model), the assistant's chat, and
+//! embeddings. Two backends behind one handle ([`Ai`]):
+//! - built-in (`builtin`): the `dossier-ai` helper process with models from the registry
+//!   (`models.json`). No network at all; models are downloaded only when the user asks.
+//! - Ollama (`ollama`, "Use my own Ollama"): loopback addresses only (`is_loopback`), so
+//!   documents never leave the PC.
 
 use std::collections::BTreeMap;
 use std::net::{TcpStream, ToSocketAddrs};
@@ -14,7 +18,9 @@ use serde_json::{json, Value};
 use crate::error::{Error, Result};
 use crate::model::Guess;
 
+pub mod builtin;
 pub mod ground;
+pub mod models;
 
 /// What Settings and every AI error say when nothing answers at the AI address.
 pub const NOT_RUNNING: &str = "Local AI is not running. Start Ollama, or turn local AI off.";
@@ -48,26 +54,94 @@ fn host_port(url: &str) -> Option<String> {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct AiConfig {
     pub enabled: bool,
+    /// `builtin` or `ollama`. `None` (the default): built-in when its models are installed,
+    /// else Ollama (which is "off" in effect when nothing answers).
+    #[serde(default)]
+    pub backend: Option<String>,
+    /// Ollama: its address and model names.
     pub url: String,
     pub text_model: String,
     pub vision_model: String,
     pub embed_model: String,
+    /// Built-in: registry model ids per role (`models.json`).
+    #[serde(default = "default_vision_id")]
+    pub vision_id: String,
+    #[serde(default = "default_brain_id")]
+    pub brain_id: String,
+    #[serde(default = "default_embed_id")]
+    pub embed_id: String,
+}
+
+pub const DEFAULT_VISION: &str = "qwen3-vl-8b-instruct";
+pub const DEFAULT_EMBED: &str = "qwen3-embedding-0.6b";
+
+fn default_vision_id() -> String {
+    DEFAULT_VISION.into()
+}
+fn default_brain_id() -> String {
+    DEFAULT_VISION.into()
+}
+fn default_embed_id() -> String {
+    DEFAULT_EMBED.into()
 }
 
 impl Default for AiConfig {
     fn default() -> Self {
         AiConfig {
             enabled: true,
+            backend: None,
             url: "http://127.0.0.1:11434".into(),
             text_model: "qwen3:8b".into(),
             vision_model: "qwen3-vl:8b-instruct".into(),
             embed_model: "nomic-embed-text".into(),
+            vision_id: default_vision_id(),
+            brain_id: default_brain_id(),
+            embed_id: default_embed_id(),
         }
     }
 }
 
+/// Which backend a handle uses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Backend {
+    Builtin,
+    Ollama,
+}
+
+impl Backend {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Backend::Builtin => "builtin",
+            Backend::Ollama => "ollama",
+        }
+    }
+}
+
+/// The backend a configuration means: the chosen one, or (no choice) built-in when the helper
+/// and a vision or brain model are installed, else Ollama.
+pub fn resolve_backend(cfg: &AiConfig) -> Backend {
+    match cfg.backend.as_deref() {
+        Some("builtin") => Backend::Builtin,
+        Some("ollama") => Backend::Ollama,
+        _ => {
+            let have = |id: &str| models::get(id).is_some_and(models::installed);
+            if builtin::helper_path().is_some() && (have(&cfg.vision_id) || have(&cfg.brain_id)) { Backend::Builtin } else { Backend::Ollama }
+        }
+    }
+}
+
+/// The two model roles of a chat call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    Vision,
+    Brain,
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct AiStatus {
+    /// `builtin` or `ollama`.
+    pub backend: Backend,
     pub reachable: bool,
     pub models: Vec<String>,
     pub text_ready: bool,
@@ -80,9 +154,15 @@ pub struct AiStatus {
 pub const CANCELLED: &str = "the vault locked while the AI was working";
 /// The longest one AI call may take. A cold 8B vision model on a slow PC answers within this.
 const TIMEOUT: Duration = Duration::from_secs(120);
+/// The built-in AI may first load a model (a 22 GB MoE brain takes about a minute).
+const BUILTIN_TIMEOUT: Duration = Duration::from_secs(300);
+
+/// Qwen3-Embedding: queries carry a task instruction, documents are embedded as they are.
+const QWEN3_QUERY: &str = "Instruct: Given a search query, retrieve the personal documents (IDs, bills, letters, tax forms, certificates) that match it\nQuery: ";
 
 pub struct Ai {
     cfg: AiConfig,
+    backend: Backend,
     agent: ureq::Agent,
     /// When set and raised, calls return [`CANCELLED`] within 100 ms instead of waiting for Ollama.
     cancel: Option<Arc<AtomicBool>>,
@@ -109,7 +189,13 @@ impl Ai {
             .http_status_as_error(false)
             .build()
             .into();
-        Ok(Ai { cfg, agent, cancel: None })
+        let backend = resolve_backend(&cfg);
+        Ok(Ai { cfg, backend, agent, cancel: None })
+    }
+
+    /// The backend this handle uses.
+    pub fn backend(&self) -> Backend {
+        self.backend
     }
 
     /// Make every call of this handle give up (with [`CANCELLED`]) once `flag` is raised.
@@ -127,6 +213,10 @@ impl Ai {
     /// Calls that need the AI (`post`) do not use it: they try, and a refused connection
     /// is reported in plain words.
     pub fn reachable(&self) -> bool {
+        if self.backend == Backend::Builtin {
+            // Search asks this before embedding the query: the helper and the embedding model.
+            return builtin::helper_path().is_some() && models::get(&self.cfg.embed_id).is_some_and(models::installed);
+        }
         let url = self.cfg.url.trim_end_matches('/');
         if let Ok(r) = REACH.lock()
             && let Some((_, ok, at)) = r.iter().find(|(u, _, _)| u == url)
@@ -150,7 +240,7 @@ impl Ai {
             return Err(Error::Ai(CANCELLED.into()));
         }
         let (tx, rx) = mpsc::channel();
-        let me = Ai { cfg: self.cfg.clone(), agent: self.agent.clone(), cancel: None };
+        let me = Ai { cfg: self.cfg.clone(), backend: self.backend, agent: self.agent.clone(), cancel: None };
         let (path, body) = (path.to_string(), body.clone());
         std::thread::Builder::new().name("dossier-ai".into()).spawn(move || {
             let _ = tx.send(me.post_now(&path, &body));
@@ -187,6 +277,9 @@ impl Ai {
     }
 
     pub fn status(&self) -> AiStatus {
+        if self.backend == Backend::Builtin {
+            return self.builtin_status();
+        }
         let url = format!("{}/api/tags", self.cfg.url.trim_end_matches('/'));
         let models: Result<Vec<String>> = (|| {
             if !self.reachable() {
@@ -201,6 +294,7 @@ impl Ai {
             Ok(models) => {
                 let has = |m: &str| models.iter().any(|x| x == m || x.strip_suffix(":latest") == Some(m));
                 AiStatus {
+                    backend: Backend::Ollama,
                     reachable: true,
                     text_ready: has(&self.cfg.text_model),
                     vision_ready: has(&self.cfg.vision_model),
@@ -214,7 +308,7 @@ impl Ai {
                     Error::Ai(m) => m,
                     e => e.to_string(),
                 };
-                AiStatus { reachable: false, models: vec![], text_ready: false, vision_ready: false, embed_ready: false, error: Some(error) }
+                AiStatus { backend: Backend::Ollama, reachable: false, models: vec![], text_ready: false, vision_ready: false, embed_ready: false, error: Some(error) }
             }
         }
     }
@@ -231,30 +325,13 @@ impl Ai {
         // despite `think: false` and spends the whole output budget before any JSON.
         let mut msg = json!({ "role": "user", "content": format!("{}\n\n---\n{user}", system_prompt()) });
         let saw_image = use_vision && !images.is_empty();
-        let model = if saw_image {
+        if saw_image {
             let b64: Vec<String> = images.iter().take(1).map(|i| base64::engine::general_purpose::STANDARD.encode(i)).collect();
             msg["images"] = json!(b64);
-            &self.cfg.vision_model
-        } else {
-            &self.cfg.text_model
-        };
-        let mut body = json!({
-            "model": model,
-            "stream": false,
-            "think": false,
-            "format": guess_schema(),
-            "options": { "temperature": 0, "num_ctx": 8192, "num_predict": 1200 },
-            "keep_alive": "15m",
-            "messages": [ msg ],
-        });
-        let v = match self.post("/api/chat", &body) {
-            Err(Error::Ai(e)) if e.contains("think") => {
-                body.as_object_mut().map(|o| o.remove("think"));
-                self.post("/api/chat", &body)?
-            }
-            r => r?,
-        };
-        let content = v["message"]["content"].as_str().unwrap_or_default();
+        }
+        let role = if saw_image { Role::Vision } else { Role::Brain };
+        let v = self.complete(role, &[msg], None, Some(&guess_schema()), 1200, 0.0)?;
+        let content = v["content"].as_str().unwrap_or_default();
         let mut g = parse_guess(content)?;
         // Dates, numbers and the country must be printed in the file, not guessed.
         ground::ground(&mut g, text, saw_image);
@@ -275,37 +352,196 @@ impl Ai {
     /// One chat call to the text model (no streaming). `tools` and `format` are optional.
     /// Returns the assistant message object (`content`, maybe `tool_calls`).
     pub fn chat(&self, messages: &[Value], tools: Option<&Value>, format: Option<&Value>, max_tokens: u32) -> Result<Value> {
-        let mut body = json!({
-            "model": self.cfg.text_model,
-            "stream": false,
-            "think": false,
-            "options": { "temperature": 0.2, "num_ctx": 8192, "num_predict": max_tokens },
-            "keep_alive": "15m",
-            "messages": messages,
-        });
-        if let Some(t) = tools {
-            body["tools"] = t.clone();
-        }
-        if let Some(f) = format {
-            body["format"] = f.clone();
-        }
-        let v = match self.post("/api/chat", &body) {
-            Err(Error::Ai(e)) if e.contains("think") => {
-                body.as_object_mut().map(|o| o.remove("think"));
-                self.post("/api/chat", &body)?
+        self.complete(Role::Brain, messages, tools, format, max_tokens, 0.2)
+    }
+
+    /// Ask the vision model about one image; the answer is JSON of `schema`.
+    pub fn vision_json(&self, prompt: &str, image: &[u8], schema: &Value, max_tokens: u32) -> Result<String> {
+        let msg = json!({ "role": "user", "content": prompt, "images": [base64::engine::general_purpose::STANDARD.encode(image)] });
+        let v = self.complete(Role::Vision, &[msg], None, Some(schema), max_tokens, 0.0)?;
+        Ok(v["content"].as_str().unwrap_or_default().to_string())
+    }
+
+    /// One chat turn on either backend. `messages` are Ollama-style (`role`, `content`, `images`
+    /// as base64, `tool_calls`); the reply is the assistant message in the same shape.
+    pub fn complete(&self, role: Role, messages: &[Value], tools: Option<&Value>, format: Option<&Value>, max_tokens: u32, temperature: f32) -> Result<Value> {
+        match self.backend {
+            Backend::Builtin => self.builtin_complete(role, messages, tools, format, max_tokens, temperature),
+            Backend::Ollama => {
+                let model = if role == Role::Vision { &self.cfg.vision_model } else { &self.cfg.text_model };
+                let mut body = json!({
+                    "model": model,
+                    "stream": false,
+                    "think": false,
+                    "options": { "temperature": temperature, "num_ctx": 8192, "num_predict": max_tokens },
+                    "keep_alive": "15m",
+                    "messages": messages,
+                });
+                if let Some(t) = tools {
+                    body["tools"] = t.clone();
+                }
+                if let Some(f) = format {
+                    body["format"] = f.clone();
+                }
+                let v = match self.post("/api/chat", &body) {
+                    Err(Error::Ai(e)) if e.contains("think") => {
+                        body.as_object_mut().map(|o| o.remove("think"));
+                        self.post("/api/chat", &body)?
+                    }
+                    r => r?,
+                };
+                Ok(v["message"].clone())
             }
-            r => r?,
-        };
-        Ok(v["message"].clone())
+        }
     }
 
     pub fn embed(&self, text: &str, query: bool) -> Result<Vec<f32>> {
+        if self.backend == Backend::Builtin {
+            let spec = self.embed_spec()?;
+            let input = if query { format!("{QWEN3_QUERY}{text}") } else { text.to_string() };
+            let r = builtin::call(dossier_ai_proto::Op::Embed { embed: spec, texts: vec![input] }, self.cancel.as_deref(), TIMEOUT)?;
+            return r.vectors.into_iter().next().ok_or_else(|| Error::Ai("no embedding in the reply".into()));
+        }
         // nomic-embed-text expects these task prefixes.
         let prefix = if query { "search_query: " } else { "search_document: " };
         let input: String = text.chars().take(4000).collect();
         let v = self.post("/api/embed", &json!({ "model": self.cfg.embed_model, "input": format!("{prefix}{input}") }))?;
         let e = v["embeddings"][0].as_array().ok_or_else(|| Error::Ai("no embedding in the reply".into()))?;
         Ok(e.iter().filter_map(Value::as_f64).map(|x| x as f32).collect())
+    }
+
+    /// Which embedding model makes this handle's vectors. Vectors of another model do not
+    /// compare (other size, other space): the worker re-embeds when this changes.
+    pub fn embed_key(&self) -> String {
+        match self.backend {
+            Backend::Builtin => format!("builtin:{}", self.cfg.embed_id),
+            Backend::Ollama => format!("ollama:{}", self.cfg.embed_model),
+        }
+    }
+
+    /// Semantic search cut-offs for this embedding model: (minimum cosine, band below the best).
+    /// Measured with `examples/search_eval.rs` (docs/decisions/builtin-ai.md).
+    pub fn semantic_cut(&self) -> (f32, f32) {
+        match self.backend {
+            // nomic vectors of short documents are all fairly close: keep only the ones near the best.
+            Backend::Ollama => (0.5, 0.06),
+            Backend::Builtin => (0.35, 0.08),
+        }
+    }
+
+    fn entry(&self, id: &str) -> Result<&'static models::ModelEntry> {
+        let m = models::get(id).ok_or_else(|| Error::Ai(format!("unknown model {id}")))?;
+        if !models::installed(m) {
+            return Err(Error::Ai(format!("{} is not downloaded yet. Download it in Settings.", m.name)));
+        }
+        Ok(m)
+    }
+
+    fn llm_spec(&self, role: Role) -> Result<dossier_ai_proto::LlmSpec> {
+        let m = self.entry(if role == Role::Vision { &self.cfg.vision_id } else { &self.cfg.brain_id })?;
+        let path = |k: &str| models::file_path(m, k).map(|p| p.display().to_string());
+        let mmproj = path("mmproj");
+        if role == Role::Vision && mmproj.is_none() {
+            return Err(Error::Ai(format!("{} cannot read images", m.name)));
+        }
+        let model = path("model").ok_or_else(|| Error::Ai(format!("{} is not downloaded yet", m.name)))?;
+        let gpu_layers = fitted_layers(&model);
+        Ok(dossier_ai_proto::LlmSpec { model, mmproj, n_ctx: m.n_ctx, gpu_layers, cpu_moe: m.cpu_moe, image_max_tokens: m.image_max_tokens })
+    }
+
+    fn embed_spec(&self) -> Result<dossier_ai_proto::EmbedSpec> {
+        let m = self.entry(&self.cfg.embed_id)?;
+        let path = |k: &str| models::file_path(m, k).map(|p| p.display().to_string()).ok_or_else(|| Error::Ai(format!("{} is not downloaded yet", m.name)));
+        Ok(dossier_ai_proto::EmbedSpec { gguf: path("model")?, tokenizer: path("tokenizer")?, max_tokens: m.n_ctx as usize })
+    }
+
+    fn builtin_complete(&self, role: Role, messages: &[Value], tools: Option<&Value>, format: Option<&Value>, max_tokens: u32, temperature: f32) -> Result<Value> {
+        use dossier_ai_proto::{Message, ToolCall};
+        let llm = self.llm_spec(role)?;
+        let messages: Vec<Message> = messages
+            .iter()
+            .map(|m| Message {
+                role: m["role"].as_str().unwrap_or("user").to_string(),
+                content: m["content"].as_str().unwrap_or_default().to_string(),
+                images: m["images"].as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from).collect(),
+                tool_calls: m["tool_calls"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|c| {
+                        let f = &c["function"];
+                        let args = f["arguments"].as_str().and_then(|s| serde_json::from_str(s).ok()).unwrap_or_else(|| f["arguments"].clone());
+                        Some(ToolCall { name: f["name"].as_str()?.to_string(), arguments: args })
+                    })
+                    .collect(),
+            })
+            .collect();
+        let mut llm = llm;
+        let mut crashed = false;
+        let r = loop {
+            let op = dossier_ai_proto::Op::Generate { llm: llm.clone(), messages: messages.clone(), tools: tools.cloned(), schema: format.cloned(), max_tokens, temperature };
+            match builtin::call(op, self.cancel.as_deref(), BUILTIN_TIMEOUT) {
+                // A crash (out of memory in llama.cpp aborts the helper): once more as it was,
+                // in a new helper; a second crash counts as "does not fit".
+                Err(Error::Ai(e)) if e.starts_with(builtin::CRASHED) && !crashed => crashed = true,
+                // Does not fit in GPU memory: a new helper with fewer layers on the GPU, the
+                // rest on the CPU. The count that works is remembered for this run of the app.
+                Err(Error::Ai(e)) if (e.starts_with(dossier_ai_proto::GPU_MEMORY) || e.starts_with(builtin::CRASHED)) && fewer_layers(llm.gpu_layers).is_some() => {
+                    builtin::stop();
+                    crashed = false;
+                    llm.gpu_layers = fewer_layers(llm.gpu_layers);
+                    remember_layers(&llm.model, llm.gpu_layers);
+                }
+                r => break r?,
+            }
+        };
+        // Timings only (never text), for benchmarks: DOSSIER_AI_DEBUG=1.
+        if std::env::var_os("DOSSIER_AI_DEBUG").is_some()
+            && let Some(st) = &r.stats
+        {
+            eprintln!("[ai] {:?} gpu_layers={:?} load={}ms prompt={}tok/{}ms gen={}tok/{}ms", role, llm.gpu_layers, st.load_ms, st.prompt_tokens, st.prompt_ms, st.gen_tokens, st.gen_ms);
+        }
+        let mut msg = json!({ "role": "assistant", "content": r.content });
+        if !r.tool_calls.is_empty() {
+            msg["tool_calls"] = r.tool_calls.iter().map(|c| json!({ "function": { "name": c.name, "arguments": c.arguments } })).collect();
+        }
+        Ok(msg)
+    }
+
+    fn builtin_status(&self) -> AiStatus {
+        let helper = builtin::helper_path().is_some();
+        let have = |id: &str| models::get(id).filter(|m| models::installed(m));
+        let models: Vec<String> = models::registry().iter().filter(|m| models::installed(m)).map(|m| m.id.clone()).collect();
+        let vision = have(&self.cfg.vision_id).is_some_and(|m| m.file("mmproj").is_some());
+        let (text, embed) = (have(&self.cfg.brain_id).is_some(), have(&self.cfg.embed_id).is_some());
+        let error = if !helper {
+            Some(builtin::NO_HELPER.to_string())
+        } else if !text && !vision {
+            Some("The built-in AI has no models yet. Download them in Settings.".to_string())
+        } else {
+            None
+        };
+        AiStatus { backend: Backend::Builtin, reachable: helper, models, text_ready: helper && text, vision_ready: helper && vision, embed_ready: helper && embed, error }
+    }
+}
+
+/// GPU layer counts tried, most first, when a model does not fit (`None`: all layers).
+fn fewer_layers(now: Option<u32>) -> Option<u32> {
+    const STEPS: [u32; 7] = [30, 24, 18, 12, 8, 4, 0];
+    STEPS.into_iter().find(|s| now.is_none_or(|n| *s < n))
+}
+
+/// GPU layers that fitted, per model file, for this run of the app.
+static FITTED: Mutex<Vec<(String, Option<u32>)>> = Mutex::new(Vec::new());
+
+fn fitted_layers(model: &str) -> Option<u32> {
+    FITTED.lock().ok().and_then(|f| f.iter().find(|(m, _)| m == model).and_then(|(_, n)| *n))
+}
+
+fn remember_layers(model: &str, n: Option<u32>) {
+    if let Ok(mut f) = FITTED.lock() {
+        f.retain(|(m, _)| m != model);
+        f.push((model.to_string(), n));
     }
 }
 
@@ -438,7 +674,7 @@ mod tests {
         assert_eq!(host_port("http://[::1]:11434").as_deref(), Some("[::1]:11434"));
         // A port nothing listens on (bound, then released).
         let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-        let ai = Ai::new(AiConfig { url: format!("http://127.0.0.1:{port}"), ..Default::default() }).unwrap();
+        let ai = Ai::new(AiConfig { url: format!("http://127.0.0.1:{port}"), backend: Some("ollama".into()), ..Default::default() }).unwrap();
         let t = Instant::now();
         let st = ai.status();
         assert!(!st.reachable);
@@ -474,7 +710,7 @@ mod tests {
         let (target, target_hits) = server(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()));
         // 307 keeps the method, so the POST with the document would be sent on.
         let (redir, _) = server(format!("HTTP/1.1 307 Temporary Redirect\r\nLocation: http://127.0.0.1:{target}/api/embed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"));
-        let ai = Ai::new(AiConfig { url: format!("http://127.0.0.1:{redir}"), ..Default::default() }).unwrap();
+        let ai = Ai::new(AiConfig { url: format!("http://127.0.0.1:{redir}"), backend: Some("ollama".into()), ..Default::default() }).unwrap();
         assert!(ai.embed("passport", true).is_err());
         assert!(!ai.status().reachable, "a redirect is not Ollama");
         assert_eq!(target_hits.load(std::sync::atomic::Ordering::SeqCst), 0, "the AI client followed a redirect");

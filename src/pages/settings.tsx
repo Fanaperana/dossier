@@ -4,7 +4,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { BackupCard } from '@/components/backup';
 import { RecoveryKeyBox } from '@/components/secret';
 import { Button, Dialog, Field, Input, Pill, Select, Switch } from '@/components/ui';
-import { api, type AiConfig, type AiStatus, type AppSettings, type AuditEntry } from '@/lib/api';
+import { api, type AiBackend, type AiConfig, type AiStatus, type AppSettings, type AuditEntry, type ModelsView } from '@/lib/api';
 import { useApp } from '@/lib/store';
 import { setTheme, storedTheme, type Theme } from '@/lib/theme';
 import { useToast } from '@/lib/toast';
@@ -57,6 +57,7 @@ export function SettingsPage() {
   const [disk, setDisk] = useState(info.disk_bytes);
   useEffect(() => void api.lockState().then((l) => l.info && setDisk(l.info.disk_bytes)), []);
   const [status, setStatus] = useState<AiStatus | null>(null);
+  const [models, setModels] = useState<ModelsView | null>(null);
   const [checking, setChecking] = useState(false);
   const [theme, setThemeState] = useState<Theme>(storedTheme());
   const [pw, setPw] = useState({ current: '', next: '', again: '' });
@@ -73,6 +74,7 @@ export function SettingsPage() {
     setChecking(true);
     try {
       setStatus(await api.aiStatus());
+      setModels(await api.aiModels());
     } finally {
       setChecking(false);
     }
@@ -121,35 +123,62 @@ export function SettingsPage() {
       </header>
       <div className="mx-auto max-w-[760px] space-y-5 px-8 py-6">
         {ai && (
-          <Card title="Local AI" description="Ollama on this PC reads each file and fills in type, country, holder, dates and tags. Documents are never sent anywhere else.">
+          <Card title="Local AI" description="The AI on this PC reads each file and fills in type, country, holder, dates and tags. Documents are never sent anywhere else.">
             <Row label="Use local AI" hint="Off: files are sorted by keywords only.">
               <Switch checked={ai.enabled} onChange={(v) => void saveAi({ ...ai, enabled: v })} label="Use local AI" />
             </Row>
-            <Field label="Ollama address" hint="Only addresses on this PC are accepted.">
-              <Input value={ai.url} onChange={(e) => setAi({ ...ai, url: e.target.value })} onBlur={() => void saveAi(ai)} className="font-mono" />
-            </Field>
-            {(
-              [
-                ['vision_model', 'Vision model', 'Reads photos and scans directly, including Thai and other scripts that OCR misses.', status?.vision_ready],
-                ['text_model', 'Text model', 'Used when there is no page image (Office files) or no vision model.', status?.text_ready],
-                ['embed_model', 'Search model', 'Lets search find documents by meaning, not only by words.', status?.embed_ready],
-              ] as const
-            ).map(([key, label, hint, ok]) => (
-              <Field key={key} label={label} hint={hint}>
-                <div className="flex items-center gap-2">
-                  <Input list="ollama-models" value={ai[key]} onChange={(e) => setAi({ ...ai, [key]: e.target.value })} onBlur={() => void saveAi(ai)} className="w-56 font-mono" />
-                  <ModelState ok={status?.reachable ? ok : undefined} name={ai[key]} />
-                </div>
-              </Field>
-            ))}
-            <datalist id="ollama-models">
-              {status?.models.map((m) => (
-                <option key={m} value={m} />
-              ))}
-            </datalist>
+            <Row label="AI engine" hint="Built-in runs Dossier's own models and needs no other program. Ollama uses models you run yourself.">
+              <Select
+                value={ai.backend ?? 'auto'}
+                onChange={(e) => void saveAi({ ...ai, backend: e.target.value === 'auto' ? null : (e.target.value as AiBackend) })}
+                className="w-48"
+              >
+                <option value="auto">Automatic</option>
+                <option value="builtin">Built-in</option>
+                <option value="ollama">My own Ollama</option>
+              </Select>
+            </Row>
+            {status?.backend === 'builtin' && models && (
+              <div className="space-y-1 text-[12.5px]">
+                {models.models.map((m) => (
+                  <div key={m.id} className="flex items-center gap-2">
+                    <span className="flex-1">
+                      {m.name} <span className="text-faint">({m.roles.join(', ')}, {bytes(m.size)})</span>
+                    </span>
+                    {m.installed ? <Pill tone="green" icon={CircleCheck}>{m.linked ? 'linked' : 'installed'}</Pill> : <Pill tone="amber" icon={CircleAlert}>not downloaded</Pill>}
+                  </div>
+                ))}
+              </div>
+            )}
+            {status?.backend !== 'builtin' && (
+              <>
+                <Field label="Ollama address" hint="Only addresses on this PC are accepted.">
+                  <Input value={ai.url} onChange={(e) => setAi({ ...ai, url: e.target.value })} onBlur={() => void saveAi(ai)} className="font-mono" />
+                </Field>
+                {(
+                  [
+                    ['vision_model', 'Vision model', 'Reads photos and scans directly, including Thai and other scripts that OCR misses.', status?.vision_ready],
+                    ['text_model', 'Text model', 'Used when there is no page image (Office files) or no vision model.', status?.text_ready],
+                    ['embed_model', 'Search model', 'Lets search find documents by meaning, not only by words.', status?.embed_ready],
+                  ] as const
+                ).map(([key, label, hint, ok]) => (
+                  <Field key={key} label={label} hint={hint}>
+                    <div className="flex items-center gap-2">
+                      <Input list="ollama-models" value={ai[key]} onChange={(e) => setAi({ ...ai, [key]: e.target.value })} onBlur={() => void saveAi(ai)} className="w-56 font-mono" />
+                      <ModelState ok={status?.reachable ? ok : undefined} name={ai[key]} />
+                    </div>
+                  </Field>
+                ))}
+                <datalist id="ollama-models">
+                  {status?.models.map((m) => (
+                    <option key={m} value={m} />
+                  ))}
+                </datalist>
+              </>
+            )}
             <div className="flex items-center gap-2 text-[12.5px]">
-              {checking ? <LoaderCircle className="size-4 animate-spin text-faint" /> : status?.reachable ? <CircleCheck className="size-4 text-green" /> : <CircleAlert className="size-4 text-red" />}
-              <span className="flex-1 text-muted-foreground">{!status ? 'Checking…' : status.reachable ? `Ollama is running with ${status.models.length} models.` : (status.error ?? 'Local AI is not running. Start Ollama, or turn local AI off.')}</span>
+              {checking ? <LoaderCircle className="size-4 animate-spin text-faint" /> : status?.reachable && !status.error ? <CircleCheck className="size-4 text-green" /> : <CircleAlert className="size-4 text-red" />}
+              <span className="flex-1 text-muted-foreground">{!status ? 'Checking…' : status.backend === 'builtin' && status.reachable && !status.error ? `Built-in AI with ${plural(status.models.length, 'model')} installed.` : status.reachable && !status.error ? `Ollama is running with ${status.models.length} models.` : (status.error ?? 'Local AI is not running. Start Ollama, or turn local AI off.')}</span>
               <Button onClick={() => void check()}>Check again</Button>
             </div>
           </Card>

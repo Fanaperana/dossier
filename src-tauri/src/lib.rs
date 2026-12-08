@@ -2,6 +2,7 @@
 //! web view through the `dossier://` protocol (never through disk), auto-locks when idle, and
 //! runs the MCP server for delegated access.
 
+mod ai_models;
 mod extras;
 mod protocol;
 mod workspaces;
@@ -109,6 +110,9 @@ impl AppState {
     fn retire(&self, mut s: Session) {
         let h = std::thread::Builder::new().name("dossier-retire".into()).spawn(move || {
             s.jobs.stop();
+            // The built-in AI helper ends with the session: its memory may hold document text
+            // and the models are freed. The next unlock starts it again on the first AI call.
+            dossier_core::ai::builtin::stop();
             drop(s.lease.take());
             drop(s);
         });
@@ -567,7 +571,16 @@ async fn settings_get(st: State<'_, AppState>) -> Res<Settings> {
 
 #[tauri::command]
 async fn settings_set_ai(st: State<'_, AppState>, ai: AiConfig) -> Res<()> {
-    Ai::new(ai.clone()).map_err(e)?;
+    let handle = Ai::new(ai.clone()).map_err(e)?;
+    for (id, role) in [(&ai.vision_id, "vision"), (&ai.brain_id, "brain"), (&ai.embed_id, "embed")] {
+        if !dossier_core::ai::models::get(id).is_some_and(|m| m.roles.iter().any(|r| r == role)) {
+            return Err(format!("{id} is not a {role} model"));
+        }
+    }
+    if !ai.enabled || handle.backend() == dossier_core::ai::Backend::Ollama {
+        // Not used any more: free the built-in AI's memory.
+        dossier_core::ai::builtin::stop();
+    }
     let v = st.vault()?;
     let value = serde_json::to_string(&ai).map_err(e)?;
     blocking(move || change::apply(&v, &Actor::User, Change::SetSetting { key: "ai".into(), value }).map(|_| ())).await?;
@@ -671,6 +684,10 @@ pub fn run() {
             if let Ok(res) = app.path().resource_dir() {
                 dossier_core::platform::set_pdfium_dir(res.join("pdfium"));
             }
+            // Built-in AI models: the app's local data folder (not roaming, never in a vault).
+            if let Ok(d) = app.path().app_local_data_dir() {
+                dossier_core::ai::models::set_dir(d.join("models"));
+            }
             let dir = app.path().app_config_dir()?;
             app.manage(AppState {
                 session: RwLock::new(None),
@@ -735,6 +752,11 @@ pub fn run() {
             meta,
             settings_get,
             settings_set_ai,
+            ai_models::ai_models,
+            ai_models::ai_model_download,
+            ai_models::ai_model_cancel,
+            ai_models::ai_model_import,
+            ai_models::ai_model_delete,
             settings_set_app,
             ai_status,
             touch,

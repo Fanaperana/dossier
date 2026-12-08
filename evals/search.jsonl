@@ -1,0 +1,23 @@
+{"q": "proof of address", "expect": ["statement_oct2026.pdf", "kbank_statement.pdf", "house_book.jpg"], "note": "intent: any document that proves an address"}
+{"q": "Thai ID number", "expect": ["scan_thai_id.jpg"]}
+{"q": "W-2 2025", "expect": ["W2_2025_Acme.pdf"]}
+{"q": "passport expiry", "expect": ["IMG_20240311_101532.jpg", "WhatsApp Image 2024-03-11.jpg", "passport_old.png"]}
+{"q": "electricity bill", "expect": ["statement_oct2026.pdf"]}
+{"q": "power company invoice", "expect": ["statement_oct2026.pdf"], "note": "paraphrase: no shared words with 'electricity bill'"}
+{"q": "driving licence", "expect": ["IMG_20250902_183011.jpg"], "note": "British spelling"}
+{"q": "permit to drive a car", "expect": ["IMG_20250902_183011.jpg"], "note": "paraphrase"}
+{"q": "birth certificate", "expect": ["birth cert.png"]}
+{"q": "where was I born", "expect": ["birth cert.png"], "note": "question form"}
+{"q": "employment verification", "expect": ["employment verification letter.docx"]}
+{"q": "proof of income", "expect": ["employment verification letter.docx", "W2_2025_Acme.pdf", "kbank_statement.pdf"]}
+{"q": "salary confirmation from my employer", "expect": ["employment verification letter.docx"], "note": "paraphrase"}
+{"q": "wages and tax withheld", "expect": ["W2_2025_Acme.pdf"], "note": "paraphrase"}
+{"q": "bank statement", "expect": ["kbank_statement.pdf"]}
+{"q": "Kasikorn account", "expect": ["kbank_statement.pdf"]}
+{"q": "house registration book", "expect": ["house_book.jpg"]}
+{"q": "my old expired passport", "expect": ["passport_old.png"]}
+{"q": "travel document", "expect": ["IMG_20240311_101532.jpg", "WhatsApp Image 2024-03-11.jpg", "passport_old.png"], "note": "paraphrase"}
+{"q": "บัตรประจำตัวประชาชน", "expect": ["scan_thai_id.jpg"], "note": "Thai: national ID card"}
+{"q": "ทะเบียนบ้าน", "expect": ["house_book.jpg"], "note": "Thai: house registration"}
+{"q": "บัญชีธนาคาร", "expect": ["kbank_statement.pdf"], "note": "Thai: bank account"}
+{"q": "ใบขับขี่", "expect": ["IMG_20250902_183011.jpg"], "note": "Thai: driving licence"}

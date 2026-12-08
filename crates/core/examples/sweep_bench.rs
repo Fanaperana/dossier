@@ -9,6 +9,7 @@
 //! on their own line, so the main score stays comparable with earlier runs.
 //! `--by-folder` also prints the same shares and the reading time per file for each top folder
 //! (for `tmp/fixtures-photos`, one folder per kind of photo damage).
+//! `--backend builtin|ollama` picks the AI (default: the automatic choice, see `ai::resolve_backend`).
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -21,7 +22,8 @@ use serde_json::Value;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let by_folder = args.iter().any(|a| a == "--by-folder");
-    let fixtures = args.iter().find(|a| !a.starts_with("--")).cloned().unwrap_or_else(|| "tmp/fixtures".into());
+    let backend = args.iter().position(|a| a == "--backend").and_then(|i| args.get(i + 1)).cloned();
+    let fixtures = args.iter().enumerate().find(|(i, a)| !a.starts_with("--") && (*i == 0 || args[i - 1] != "--backend")).map(|(_, a)| a.clone()).unwrap_or_else(|| "tmp/fixtures".into());
     let fixtures = std::fs::canonicalize(&fixtures)?;
     let root = fixtures.display().to_string().trim_start_matches(r"\\?\").to_string();
     let truth: BTreeMap<String, Value> = serde_json::from_str(&std::fs::read_to_string(fixtures.join("truth.json"))?)?;
@@ -29,6 +31,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let dir = std::env::temp_dir().join(format!("dossier-bench-{}", std::process::id()));
     let (vault, _) = Vault::create(&dir, "Bench", "benchmark passphrase")?;
     let vault = Arc::new(vault);
+    let ai_cfg = dossier_core::ai::AiConfig { backend, ..Default::default() };
+    println!("AI: {}", dossier_core::ai::Ai::new(ai_cfg.clone())?.backend().as_str());
+    dossier_core::change::apply(&vault, &dossier_core::change::Actor::User, dossier_core::change::Change::SetSetting { key: "ai".into(), value: serde_json::to_string(&ai_cfg)? })?;
     dossier_core::change::apply(&vault, &dossier_core::change::Actor::User, dossier_core::change::Change::AddSource { path: root.clone() })?;
 
     let start = Instant::now();
@@ -146,6 +151,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     println!("total {:.1} s for {} files ({:.1} s per file, model load included)", total.as_secs_f64(), rows.len(), total.as_secs_f64() / rows.len().max(1) as f64);
     drop(vault);
+    dossier_core::ai::builtin::stop();
     let _ = std::fs::remove_dir_all(&dir);
     Ok(())
 }

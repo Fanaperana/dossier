@@ -1,0 +1,61 @@
+{
+  "_comment": "Models the built-in AI can use. Every file is pinned: repository, commit, exact size and SHA-256 (checked after download or import). Sizes and hashes from the Hugging Face API at the pinned commit.",
+  "models": [
+    {
+      "id": "qwen3-vl-8b-instruct",
+      "name": "Qwen3-VL 8B Instruct",
+      "roles": ["vision", "brain"],
+      "license": "Apache-2.0",
+      "min_ram_gb": 16,
+      "min_vram_gb": 8,
+      "n_ctx": 8192,
+      "image_max_tokens": 1024,
+      "notes": "Reads photos and scans in any script (Thai, Latin, CJK) and files documents. Also the default brain, so one model sits in memory. Q4_K_M with the Q8_0 vision projector (the F16 one did not leave room on a 12 GB card for the whole model on the GPU).",
+      "files": [
+        { "kind": "model", "repo": "Qwen/Qwen3-VL-8B-Instruct-GGUF", "revision": "f982a07559d4a2f6c8744d840bf6fccab30eea96", "path": "Qwen3VL-8B-Instruct-Q4_K_M.gguf", "size": 5027784800, "sha256": "67d1659bfe71b89d50b45a4ad1a9e5b997e5bb16ce5da66a6a6167abd569e9e2" },
+        { "kind": "mmproj", "repo": "Qwen/Qwen3-VL-8B-Instruct-GGUF", "revision": "f982a07559d4a2f6c8744d840bf6fccab30eea96", "path": "mmproj-Qwen3VL-8B-Instruct-Q8_0.gguf", "size": 752289728, "sha256": "c6ba85508d82f42590e6eb77d5340369ab6fecf107a7561d809523d8aa5f3bfd" }
+      ]
+    },
+    {
+      "id": "qwen3-embedding-0.6b",
+      "name": "Qwen3-Embedding 0.6B",
+      "roles": ["embed"],
+      "license": "Apache-2.0",
+      "min_ram_gb": 2,
+      "min_vram_gb": 0,
+      "n_ctx": 1024,
+      "notes": "Search by meaning, multilingual (100+ languages). Runs on the CPU beside the vision model. Q8_0 with the original tokenizer.",
+      "files": [
+        { "kind": "model", "repo": "Qwen/Qwen3-Embedding-0.6B-GGUF", "revision": "370f27d7550e0def9b39c1f16d3fbaa13aa67728", "path": "Qwen3-Embedding-0.6B-Q8_0.gguf", "size": 639150592, "sha256": "06507c7b42688469c4e7298b0a1e16deff06caf291cf0a5b278c308249c3e439" },
+        { "kind": "tokenizer", "repo": "Qwen/Qwen3-Embedding-0.6B", "revision": "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3", "path": "tokenizer.json", "size": 11423705, "sha256": "def76fb086971c7867b829c23a26261e38d9d74e02139253b38aeb9df8b4b50a" }
+      ]
+    },
+    {
+      "id": "qwen3.5-4b",
+      "name": "Qwen3.5 4B",
+      "roles": ["brain"],
+      "license": "Apache-2.0",
+      "min_ram_gb": 8,
+      "min_vram_gb": 4,
+      "n_ctx": 12288,
+      "notes": "A small, fast brain for the assistant on laptops. Q4_K_M (Unsloth).",
+      "files": [
+        { "kind": "model", "repo": "unsloth/Qwen3.5-4B-GGUF", "revision": "e87f176479d0855a907a41277aca2f8ee7a09523", "path": "Qwen3.5-4B-Q4_K_M.gguf", "size": 2740937888, "sha256": "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4" }
+      ]
+    },
+    {
+      "id": "qwen3.6-35b-a3b",
+      "name": "Qwen3.6 35B-A3B (MoE)",
+      "roles": ["brain"],
+      "license": "Apache-2.0",
+      "min_ram_gb": 32,
+      "min_vram_gb": 6,
+      "n_ctx": 12288,
+      "cpu_moe": 40,
+      "notes": "The strongest brain: a mixture of experts whose expert weights stay in system RAM (32+ GB) and the rest on the GPU. 22 GB download. UD-Q4_K_XL (Unsloth).",
+      "files": [
+        { "kind": "model", "repo": "unsloth/Qwen3.6-35B-A3B-GGUF", "revision": "a483e9e6cbd595906af30beda3187c2663a1118c", "path": "Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf", "size": 22360456160, "sha256": "707a55a8a4397ecde44de0c499d3e68c1ad1d240d1da65826b4949d1043f4450" }
+      ]
+    }
+  ]
+}

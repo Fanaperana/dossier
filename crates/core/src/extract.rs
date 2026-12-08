@@ -168,7 +168,7 @@ const THIN_PHOTO: usize = 40;
 /// The vision pass for photos where OCR found almost no text (blur, motion, low light, Thai on a
 /// PC without the Thai OCR pack). The local vision model is asked once whether the photo is a
 /// document and, if it is, to transcribe it; its text replaces the OCR text. Returns true when
-/// it did. Any AI error leaves the OCR result as it was. Loopback Ollama only (see `ai`).
+/// it did. Any AI error leaves the OCR result as it was. Local AI only (see `ai`).
 pub fn read_thin_photo(ai: &crate::ai::Ai, ext: &str, ex: &mut Extracted) -> bool {
     if !IMAGE_EXTS.contains(&ext.to_ascii_lowercase().as_str()) || letters(&ex.text) >= THIN_PHOTO {
         return false;
@@ -190,30 +190,14 @@ language and script. Do not translate, summarise, correct or add anything. If it
 
 /// Ask the vision model about one JPEG. Returns (is a document, transcribed text).
 fn transcribe(ai: &crate::ai::Ai, jpeg: &[u8]) -> Result<(bool, String)> {
-    use base64::Engine;
     use serde_json::{json, Value};
-    let image = base64::engine::general_purpose::STANDARD.encode(jpeg);
-    let mut body = json!({
-        "model": ai.config().vision_model,
-        "stream": false,
-        "think": false,
-        "format": {
-            "type": "object",
-            "properties": { "is_document": { "type": "boolean" }, "text": { "type": "string" } },
-            "required": ["is_document", "text"],
-        },
-        "options": { "temperature": 0, "num_ctx": 8192, "num_predict": 1500 },
-        "keep_alive": "15m",
-        "messages": [{ "role": "user", "content": TRANSCRIBE, "images": [image] }],
+    let schema = json!({
+        "type": "object",
+        "properties": { "is_document": { "type": "boolean" }, "text": { "type": "string" } },
+        "required": ["is_document", "text"],
     });
-    let v = match ai.post("/api/chat", &body) {
-        Err(Error::Ai(e)) if e.contains("think") => {
-            body.as_object_mut().map(|o| o.remove("think"));
-            ai.post("/api/chat", &body)?
-        }
-        r => r?,
-    };
-    let reply: Value = serde_json::from_str(v["message"]["content"].as_str().unwrap_or_default()).map_err(|_| Error::Ai("the vision model did not answer in JSON".into()))?;
+    let content = ai.vision_json(TRANSCRIBE, jpeg, &schema, 1500)?;
+    let reply: Value = serde_json::from_str(&content).map_err(|_| Error::Ai("the vision model did not answer in JSON".into()))?;
     Ok((reply["is_document"].as_bool().unwrap_or(false), reply["text"].as_str().unwrap_or_default().to_string()))
 }
 
@@ -333,7 +317,7 @@ mod tests {
     /// The vision pass runs only for thin photos, and reads the page when Ollama is running.
     #[test]
     fn a_thin_photo_is_transcribed_by_the_vision_model() {
-        let ai = crate::ai::Ai::new(crate::ai::AiConfig::default()).unwrap();
+        let ai = crate::ai::Ai::new(crate::ai::AiConfig { backend: Some("ollama".into()), ..Default::default() }).unwrap();
         let page = platform::render_pdf_page(&crate::locked_pdf::tests::bill_pdf(false), 0, 1024, None).unwrap();
         let photo = page.jpeg(1024).unwrap();
         // Enough OCR text, or not a photo: no AI call, nothing changes.

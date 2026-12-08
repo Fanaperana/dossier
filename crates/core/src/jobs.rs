@@ -190,6 +190,11 @@ fn run(s: &Shared) {
                 Ai::new(cfg).ok().map(|a| a.with_cancel(s.stop.clone())).map(|a| {
                     let st = a.status();
                     let ok = st.reachable && (st.text_ready || st.vision_ready);
+                    if ok && st.embed_ready
+                        && let Err(e) = sync_embed_key(&s.vault, &a)
+                    {
+                        set(s, |p| p.last_error = Some(e.to_string()));
+                    }
                     (a, ok, st.vision_ready, Instant::now())
                 })
             } else {
@@ -421,6 +426,27 @@ fn embed_one(s: &Shared, ai: Option<(&Ai, bool)>) -> Result<bool> {
     Ok(true)
 }
 
+/// The vectors in the vault are from one embedding model. When the model changes (another
+/// backend or another embedding model: other size, other space) every vector is dropped and the
+/// worker embeds the documents again in the background (`embed_one`). Vaults from before this
+/// key were embedded by Ollama: they keep their vectors when Ollama is still in use.
+pub fn sync_embed_key(v: &Vault, ai: &Ai) -> Result<bool> {
+    let key = ai.embed_key();
+    let conn = v.conn()?;
+    let old = crate::db::get_setting(&conn, "embed_key")?;
+    let keep = match &old {
+        Some(k) => *k == key,
+        None => ai.backend() == crate::ai::Backend::Ollama,
+    };
+    if !keep {
+        conn.execute("UPDATE documents SET embedding = NULL", [])?;
+    }
+    if old.as_deref() != Some(key.as_str()) {
+        crate::db::set_setting(&conn, "embed_key", &key)?;
+    }
+    Ok(!keep)
+}
+
 pub fn embed_doc(v: &Vault, ai: &Ai, id: &str) -> Result<()> {
     let d = crate::docs::get(v, id)?;
     let label = crate::doctypes::get(&d.doc.doc_type).map(|t| t.label).unwrap_or("Document");
@@ -529,7 +555,7 @@ mod tests {
         let (_d, v) = crate::vault::test_vault();
         let v = Arc::new(v);
         let port = slow_ollama(Duration::from_secs(10));
-        let cfg = AiConfig { url: format!("http://127.0.0.1:{port}"), ..Default::default() };
+        let cfg = AiConfig { url: format!("http://127.0.0.1:{port}"), backend: Some("ollama".into()), ..Default::default() };
         crate::db::set_setting(&v.conn().unwrap(), "ai", &serde_json::to_string(&cfg).unwrap()).unwrap();
         let src = tempfile::tempdir().unwrap();
         let p = src.path().join("letter.txt");
@@ -555,6 +581,32 @@ mod tests {
         assert!(t.elapsed() < Duration::from_secs(2), "stop waited {:?} for the AI call", t.elapsed());
         let (state, attempts): (String, i64) = v.conn().unwrap().query_row("SELECT state, attempts FROM candidates", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
         assert_eq!((state.as_str(), attempts), ("queued", 0));
+    }
+
+    #[test]
+    fn a_new_embedding_model_clears_the_vectors_once() {
+        let (_d, v) = crate::vault::test_vault();
+        let a = crate::docs::insert_for_test(&v, "Passport of Jane", "passport");
+        let b = crate::docs::insert_for_test(&v, "Water bill", "utility_bill");
+        crate::docs::set_embedding(&v, &a, &[0.1; 768]).unwrap();
+        crate::docs::set_embedding(&v, &b, &[0.2; 768]).unwrap();
+        let vectors = || -> i64 { v.conn().unwrap().query_row("SELECT count(*) FROM documents WHERE embedding IS NOT NULL", [], |r| r.get(0)).unwrap() };
+        let ollama = Ai::new(AiConfig { backend: Some("ollama".into()), ..Default::default() }).unwrap();
+        let builtin = Ai::new(AiConfig { backend: Some("builtin".into()), ..Default::default() }).unwrap();
+        // A vault from before the key, still on Ollama: its vectors stay.
+        assert!(!sync_embed_key(&v, &ollama).unwrap());
+        assert_eq!(vectors(), 2);
+        // Switched to the built-in model: all vectors go, once; the worker embeds them again.
+        assert!(sync_embed_key(&v, &builtin).unwrap());
+        assert_eq!(vectors(), 0);
+        crate::docs::set_embedding(&v, &a, &[0.3; 1024]).unwrap();
+        assert!(!sync_embed_key(&v, &builtin).unwrap());
+        assert_eq!(vectors(), 1);
+        let empty: Vec<String> = v.conn().unwrap().prepare("SELECT id FROM documents WHERE embedding IS NULL").unwrap().query_map([], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect();
+        assert_eq!(empty, vec![b.clone()], "left for the worker to embed again");
+        // Another Ollama embedding model is another space too.
+        assert!(sync_embed_key(&v, &Ai::new(AiConfig { backend: Some("ollama".into()), embed_model: "mxbai-embed-large".into(), ..Default::default() }).unwrap()).unwrap());
+        assert_eq!(vectors(), 0);
     }
 
     #[test]
