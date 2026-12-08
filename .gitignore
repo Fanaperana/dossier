@@ -9,3 +9,6 @@ formal/kani-*.log
 
 # pdfium library downloaded by scripts/fetch-pdfium.mjs
 src-tauri/resources/pdfium/
+
+# The built-in AI helper, built by scripts/build-ai-helper.mjs for bundling as a sidecar
+src-tauri/binaries/
