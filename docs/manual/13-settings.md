@@ -36,7 +36,7 @@ The built-in AI has three roles. Each role lists the models that can do it; the 
 | Role | What it does | Default |
 | --- | --- | --- |
 | **Vision & reading** | *Reads photos and scans in any script and files each document.* | Qwen3-VL 8B Instruct (5.8 GB) |
-| **Brain for Ask and forms** | *Answers questions in Ask Dossier, writes pages and fills forms.* | Qwen3-VL 8B Instruct (the same file, so only one model sits in memory) |
+| **Brain for Ask and forms** | *Answers questions in Ask Dossier, writes pages and fills forms.* | Qwen3.5 4B (2.7 GB). It answered 31 of 40 test questions right, the vision model 25. Until it is downloaded, the vision model answers. Switching between reading and answering takes about 2.5 s. |
 | **Search embeddings** | *Finds documents by meaning, in any language, not only by their words.* | Qwen3-Embedding 0.6B (0.65 GB) |
 
 Each model row shows its download size, the memory it needs (**RAM**, and **VRAM** on the graphics card) and its
@@ -72,7 +72,7 @@ AI** with a progress bar until they finish. Click it to come back here.
 ### First start: Download local AI
 
 When no AI can run (no built-in models and no Ollama answering), Home and this card show
-**Download local AI (about 6.4 GB)**: *Reads and sorts your documents on this PC; nothing leaves it.*
+**Download local AI (about 9.2 GB)**: *Reads and sorts your documents on this PC; nothing leaves it.*
 
 | Button | What it does |
 | --- | --- |

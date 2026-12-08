@@ -10,7 +10,7 @@
       "min_vram_gb": 8,
       "n_ctx": 8192,
       "image_max_tokens": 1024,
-      "notes": "Reads photos and scans in any script (Thai, Latin, CJK) and files documents. Also the default brain, so one model sits in memory. Q4_K_M with the Q8_0 vision projector (the F16 one did not leave room on a 12 GB card for the whole model on the GPU).",
+      "notes": "Reads photos and scans in any script (Thai, Latin, CJK) and files documents. Answers questions too when no separate brain is downloaded. Q4_K_M with the Q8_0 vision projector (the F16 one did not leave room on a 12 GB card for the whole model on the GPU).",
       "files": [
         { "kind": "model", "repo": "Qwen/Qwen3-VL-8B-Instruct-GGUF", "revision": "f982a07559d4a2f6c8744d840bf6fccab30eea96", "path": "Qwen3VL-8B-Instruct-Q4_K_M.gguf", "size": 5027784800, "sha256": "67d1659bfe71b89d50b45a4ad1a9e5b997e5bb16ce5da66a6a6167abd569e9e2" },
         { "kind": "mmproj", "repo": "Qwen/Qwen3-VL-8B-Instruct-GGUF", "revision": "f982a07559d4a2f6c8744d840bf6fccab30eea96", "path": "mmproj-Qwen3VL-8B-Instruct-Q8_0.gguf", "size": 752289728, "sha256": "c6ba85508d82f42590e6eb77d5340369ab6fecf107a7561d809523d8aa5f3bfd" }
@@ -38,7 +38,7 @@
       "min_ram_gb": 8,
       "min_vram_gb": 4,
       "n_ctx": 12288,
-      "notes": "A small, fast brain for the assistant on laptops. Q4_K_M (Unsloth).",
+      "notes": "The default brain for Ask, filing decisions and form filling: 31/40 on the ask bench against 25/40 for the vision model. Q4_K_M (Unsloth).",
       "files": [
         { "kind": "model", "repo": "unsloth/Qwen3.5-4B-GGUF", "revision": "e87f176479d0855a907a41277aca2f8ee7a09523", "path": "Qwen3.5-4B-Q4_K_M.gguf", "size": 2740937888, "sha256": "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4" }
       ]

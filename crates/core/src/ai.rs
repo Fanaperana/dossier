@@ -74,13 +74,16 @@ pub struct AiConfig {
 }
 
 pub const DEFAULT_VISION: &str = "qwen3-vl-8b-instruct";
+/// A separate text brain: 31/40 on the ask bench against 25/40 for the vision model, at a
+/// 2.5 s model switch (docs/decisions/builtin-ai.md). Without it the vision model answers.
+pub const DEFAULT_BRAIN: &str = "qwen3.5-4b";
 pub const DEFAULT_EMBED: &str = "qwen3-embedding-0.6b";
 
 fn default_vision_id() -> String {
     DEFAULT_VISION.into()
 }
 fn default_brain_id() -> String {
-    DEFAULT_VISION.into()
+    DEFAULT_BRAIN.into()
 }
 fn default_embed_id() -> String {
     DEFAULT_EMBED.into()
@@ -440,8 +443,14 @@ impl Ai {
         Ok(m)
     }
 
+    /// The brain model, or the vision model when the brain is not downloaded (it can answer too).
+    fn brain_id(&self) -> &str {
+        let installed = |id: &str| models::get(id).is_some_and(models::installed);
+        if !installed(&self.cfg.brain_id) && installed(&self.cfg.vision_id) { &self.cfg.vision_id } else { &self.cfg.brain_id }
+    }
+
     fn llm_spec(&self, role: Role) -> Result<dossier_ai_proto::LlmSpec> {
-        let m = self.entry(if role == Role::Vision { &self.cfg.vision_id } else { &self.cfg.brain_id })?;
+        let m = self.entry(if role == Role::Vision { &self.cfg.vision_id } else { self.brain_id() })?;
         let path = |k: &str| models::file_path(m, k).map(|p| p.display().to_string());
         let mmproj = path("mmproj");
         if role == Role::Vision && mmproj.is_none() {
@@ -516,7 +525,7 @@ impl Ai {
         let have = |id: &str| models::get(id).filter(|m| models::installed(m));
         let models: Vec<String> = models::registry().iter().filter(|m| models::installed(m)).map(|m| m.id.clone()).collect();
         let vision = have(&self.cfg.vision_id).is_some_and(|m| m.file("mmproj").is_some());
-        let (text, embed) = (have(&self.cfg.brain_id).is_some(), have(&self.cfg.embed_id).is_some());
+        let (text, embed) = (have(self.brain_id()).is_some(), have(&self.cfg.embed_id).is_some());
         let error = if !helper {
             Some(builtin::NO_HELPER.to_string())
         } else if !text && !vision {
@@ -542,8 +551,11 @@ pub fn embed_engine() -> &'static str {
 
 /// GPU layers of the llama.cpp embedding model (`None`: all). `DOSSIER_AI_EMBED_GPU_LAYERS`
 /// overrides it (benchmarks).
+/// GPU layers for the embedding model: none by default. On the GPU it squeezed the vision model
+/// (filing 8.0 s/file against 6.7 s with the embedding on the CPU, same search accuracy;
+/// docs/decisions/builtin-ai.md). `DOSSIER_AI_EMBED_GPU_LAYERS` overrides it.
 fn embed_gpu_layers() -> Option<u32> {
-    std::env::var("DOSSIER_AI_EMBED_GPU_LAYERS").ok().and_then(|v| v.parse().ok())
+    Some(std::env::var("DOSSIER_AI_EMBED_GPU_LAYERS").ok().and_then(|v| v.parse().ok()).unwrap_or(0))
 }
 
 /// GPU layer counts tried, most first, when a model does not fit (`None`: all layers).

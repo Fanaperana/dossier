@@ -25,7 +25,7 @@ Note: To build Dossier yourself from the source code, follow the README in the m
 
 The AI comes with Dossier; only its models are downloaded, once, after you open your first vault:
 
-1. On **Home**, a card says **Download local AI (about 6.4 GB)**: *Reads and sorts your documents on this PC;
+1. On **Home**, a card says **Download local AI (about 9.2 GB)**: *Reads and sorts your documents on this PC;
    nothing leaves it.*
 2. Click **Download**. The download runs in the background (about 2 minutes at 60 MB/s); the sidebar shows
    **Downloading local AI** with a progress bar. You can use Dossier meanwhile: until the AI is there, files are

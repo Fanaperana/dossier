@@ -130,10 +130,16 @@ missed the salary (looked only at the W-2 summary).
   whole model on a 12 GB card on Windows), 8k context, 1024 image tokens.
 - Embeddings: **Qwen3-Embedding 0.6B** becomes the default: 91% hit@1 against 70% for keywords alone, and it
   reads Thai. (Whether it beats nomic-embed-text is not measured, see above.)
-- Brain: stays **the vision model** for now. Qwen3.5 4B answered 2 more of 10, but with one model in GPU
-  memory the 4B and the 8B swap at every switch between filing and asking (2.5 s and 4-20 s). Ten
-  questions are too few to pay that on every switch; stage 2 re-measures with a larger question set and
-  decides. The 35B is an option for 32 GB machines (3.7x slower, not more right here).
+- Brain: **Qwen3.5 4B** (stage 2, 2026-12-08, 40 checked questions): 31 of 40 right against 25 of 40 for
+  the vision model as the brain (multi-document 5/5 against 2/5, facts 16/21 against 13/21, dates 5/7
+  against 4/7; Thai 1/3 against 2/3), 2.9 s against 2.6 s per question. The cost is a model switch:
+  2.5 s from vision to brain and 2.8 s back (0.1 s with one model). Without the 4B downloaded the vision
+  model answers. First download: about 9.2 GB instead of 6.4 GB.
+- Embeddings run on the **CPU** by default (stage 2): on the GPU the embedding model squeezed the vision
+  model and filing slowed to 8.0 s/file; with 0 GPU layers it is 6.7 s/file (candle on the CPU: 6.8 s),
+  10/10 right in all three runs. Search stays 91% hit@1 / 0.957 MRR; on the CPU an embedding costs about
+  0.18 s per document and 0.13 s per search (GPU: 0.05 s and 0.02 s). `DOSSIER_AI_EMBED_GPU_LAYERS`
+  overrides it.
 
 ## Failure cases
 

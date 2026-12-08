@@ -73,7 +73,7 @@ For one person (or a family) who is tired of searching for the same documents ag
 ## Requirements
 
 - Windows 10 or 11, macOS 11 or later, or Linux (built and tested on Ubuntu 22.04; needs WebKitGTK 4.1). See [Platforms](#platforms) for what was checked where.
-- For the AI (optional but recommended): about 6.4 GB of disk for the built-in models (Qwen3-VL 8B with its vision projector, 5.8 GB, and Qwen3-Embedding 0.6B, 0.65 GB), 16 GB of memory and a GPU with 8 GB or more (less works, part of the model then runs on the processor). Nothing else to install: the AI program ships with Dossier, and the first start offers to download the models (Home → **Download local AI**, or Settings → Local AI). Or use your own [Ollama](https://ollama.com) (Settings → Local AI → Ollama) with `qwen3-vl:8b-instruct`, `qwen3:8b` and `nomic-embed-text`. Use the `-instruct` vision model: the plain `qwen3-vl:8b` tag is a thinking model.
+- For the AI (optional but recommended): about 9.2 GB of disk for the built-in models (Qwen3-VL 8B with its vision projector, 5.8 GB, for reading; Qwen3.5 4B, 2.7 GB, for answers; Qwen3-Embedding 0.6B, 0.65 GB, for search), 16 GB of memory and a GPU with 8 GB or more (less works, part of the model then runs on the processor). Nothing else to install: the AI program ships with Dossier, and the first start offers to download the models (Home → **Download local AI**, or Settings → Local AI). Or use your own [Ollama](https://ollama.com) (Settings → Local AI → Ollama) with `qwen3-vl:8b-instruct`, `qwen3:8b` and `nomic-embed-text`. Use the `-instruct` vision model: the plain `qwen3-vl:8b` tag is a thinking model.
 - To build the AI helper: LLVM (libclang, for bindgen), CMake and, per GPU backend, the Vulkan SDK (default on Windows and Linux), Xcode (Metal, macOS) or the CUDA toolkit (`--cuda`; built here with 13.1, `CMAKE_CUDA_ARCHITECTURES` in `.cargo/config.toml` is set to this PC's GPU, change it for yours). The helper depends on the private repository `Fanaperana/llm-runtime` (a pinned llama.cpp): your git must be able to read it. The first build compiles llama.cpp (about 22 min with CUDA).
 - To build, on every OS: Rust (stable, 2024 edition), Node 22, pnpm, CMake and a C++ compiler (Tesseract is compiled from source once).
   - Windows: the Visual Studio C++ build tools and Strawberry Perl (for the vendored OpenSSL of SQLCipher).
@@ -188,7 +188,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 pnpm typecheck
 node scripts/fixtures/make.mjs                           # 13 fake files: IDs (US, Thai), licence, W-2, bills,
 cargo run --release -p dossier-core --example sweep_bench -- tmp/fixtures --backend builtin   # scan-only PDF, DOCX, duplicate, junk
-cargo run --release -p dossier-core --example ask_bench -- tmp/fixtures --brains qwen3-vl-8b-instruct,qwen3.5-4b   # 10 checked questions
+cargo run --release -p dossier-core --example ask_bench -- tmp/fixtures --brains qwen3-vl-8b-instruct,qwen3.5-4b   # 40 checked questions
 cargo run --release -p dossier-core --example search_eval -- tmp/fixtures   # hit@1 and MRR of evals/search.jsonl
 node scripts/fixtures/make-photos.mjs                    # phone-photo versions (blur, motion, glare...), then:
 cargo run --release -p dossier-core --example sweep_bench -- tmp/fixtures-photos --by-folder
@@ -222,17 +222,17 @@ of the tag `tax`, and `[[[[file:x]]` not read as a link.
 
 End-to-end UI tests drive the real window from the user's side with the [Tauri MCP server](https://github.com/hypothesi/mcp-server-tauri): run `pnpm dev:app` (it loads `tauri-plugin-mcp-bridge`, debug builds only, bound to 127.0.0.1), then connect an MCP client to port 9223. `scripts/ui-tour*.mjs` do the same over the WebView2 debug port.
 
-Built-in AI on 2026-12-07 (RTX 3060 12 GB, Qwen3-VL 8B Q4_K_M for vision and answers, Qwen3-Embedding 0.6B;
+Built-in AI on 2026-12-08 (RTX 3060 12 GB, Qwen3-VL 8B Q4_K_M for vision, Qwen3.5 4B for answers, Qwen3-Embedding 0.6B on the CPU;
 details and the choices behind them in `docs/decisions/builtin-ai.md`):
 
 | Measure | Result |
 | --- | --- |
 | Type, country and expiry all right | 10 of 10 documents (junk 2 of 2 skipped, twin found) |
-| Time per file (sweep, OCR, AI) | 6.8 s (8.4 s with a cold model load) |
+| Time per file (sweep, OCR, AI) | 6.7 s, model load included |
 | Phone photos, 13 kinds of damage, 143 files: type / all three right | 76% / 52%, 11.8 s per file |
-| Search, 23 queries (4 Thai): hit@1 / MRR | 91% / 0.957 (keywords alone: 70% / 0.739) |
-| Ask Dossier, 10 questions with checked facts | 7 of 10, 2.4 s each (Qwen3.5 4B as the brain: 9 of 10, 2.4 s) |
-| Download of the default models | 6.8 GB in about 2 min, SHA-256 checked |
+| Search, 23 queries (4 Thai): hit@1 / MRR | 91% / 0.957 (keywords alone: 70% / 0.739); 0.13 s per search |
+| Ask Dossier, 40 questions with checked facts | 31 of 40, 2.9 s each (the vision model alone: 25 of 40); 2.5 s to switch from reading to answering |
+| Download of the default models | about 9.2 GB at about 110 MB/s, SHA-256 checked |
 
 Results on 2026-12-04 with Ollama (RTX 3060 12 GB, `qwen3-vl:8b-instruct` + `qwen3:8b`):
 
