@@ -8,7 +8,7 @@ import { api, type AiConfig, type AiStatus, type ModelInfo, type ModelRole, type
 import { etaText, onDownloadEnd, running, speedText, startDownload, useDownloads, type Download } from '@/lib/downloads';
 import { useApp } from '@/lib/store';
 import { useToast } from '@/lib/toast';
-import { cn, message, plural } from '@/lib/utils';
+import { cn, message, plural, shortPath } from '@/lib/utils';
 import { Button, Field, Input, Pill, Tip } from './ui';
 
 /** Sizes as model pages print them (decimal GB). */
@@ -460,7 +460,7 @@ export function LocalAiSettings() {
               Use it where it is (no copy)
             </label>
             <span className="min-w-0 flex-1 truncate text-right text-[11.5px] text-faint" title={models.dir}>
-              Models are kept in {models.dir}
+              Models are kept in {shortPath(models.dir, 3)}
             </span>
           </div>
           <div className="text-[12px] text-faint">
