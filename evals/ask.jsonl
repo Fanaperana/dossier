@@ -1,0 +1,40 @@
+{"q": "When does my passport expire?", "kind": "facts", "expect": [["2031"], ["03-14", "march 14", "14 march", "mar 14", "14 mar", "14/03", "03/14"]]}
+{"q": "Find my newest proof of address", "kind": "facts", "expect": [["pg&e", "pacific gas", "electric"]]}
+{"q": "What is the number on my Thai ID card?", "kind": "facts", "expect": [["#1234567890123"]]}
+{"q": "Which documents are expired or expire within 3 months?", "kind": "expires", "expect": [["2019", "z98765432", "old passport", "expired passport", "passport (expired", "passport - expired"], ["driver", "licen", "d1234567"]]}
+{"q": "What is my US passport number?", "kind": "facts", "expect": [["a12345678"]]}
+{"q": "How much is my latest electricity bill?", "kind": "facts", "expect": [["129.46"]]}
+{"q": "Who is my employer and what is my salary?", "kind": "multi", "expect": [["acme"], ["#84250"]]}
+{"q": "When does my driving licence expire?", "kind": "dates", "expect": [["2026"], ["12-20", "december 20", "20 december", "dec 20", "20 dec", "12/20"]]}
+{"q": "How much federal income tax was withheld on my W-2?", "kind": "facts", "expect": [["#1193218"]]}
+{"q": "Am I ready for a visa application?", "kind": "multi", "expect": [["passport"]]}
+{"q": "What is my date of birth?", "kind": "dates", "expect": [["1990"], ["02-02", "february 2", "2 february", "feb 2", "2 feb", "02/02", "feb 02", "02 feb"]]}
+{"q": "Where was I born?", "kind": "facts", "expect": [["portland"]]}
+{"q": "What is my driver licence number?", "kind": "facts", "expect": [["d1234567"]]}
+{"q": "What was the number of my old passport?", "kind": "facts", "expect": [["z98765432"]]}
+{"q": "When did my old passport expire?", "kind": "dates", "expect": [["2019"], ["06-01", "june 1", "1 june", "jun 1", "1 jun", "01 jun", "06/01", "01/06"]]}
+{"q": "When was my current passport issued?", "kind": "dates", "expect": [["2021"], ["03-15", "march 15", "15 march", "mar 15", "15 mar", "15/03", "03/15"]]}
+{"q": "When does my Thai ID card expire?", "kind": "dates", "expect": [["2027"], ["08-15", "august 15", "15 august", "aug 15", "15 aug", "15/08", "08/15"]]}
+{"q": "When is my PG&E bill due?", "kind": "dates", "expect": [["2026"], ["11-12", "november 12", "12 november", "nov 12", "12 nov", "11/12"]]}
+{"q": "What is my PG&E account number?", "kind": "facts", "expect": [["#55012345678"]]}
+{"q": "What were my total wages on the 2025 W-2?", "kind": "facts", "expect": [["#84250"]]}
+{"q": "How much state income tax was withheld on my W-2?", "kind": "facts", "expect": [["#410277"]]}
+{"q": "What is my employer's EIN on the W-2?", "kind": "facts", "expect": [["#123456789"]]}
+{"q": "What is the closing balance on my Kasikornbank statement?", "kind": "facts", "expect": [["#22944015"]]}
+{"q": "How much salary was paid into my Thai bank account in September 2026?", "kind": "facts", "expect": [["#65000"]]}
+{"q": "How much rent did I pay in September 2026?", "kind": "facts", "expect": [["#18000"]]}
+{"q": "What is the house code in my Thai house registration?", "kind": "facts", "expect": [["#50010123456"]]}
+{"q": "Which province is my Thai house registration in?", "kind": "facts", "expect": [["chiang mai", "เชียงใหม่"]]}
+{"q": "What is my job title at Acme?", "kind": "facts", "expect": [["senior analyst"]]}
+{"q": "Since when have I worked at Acme?", "kind": "dates", "expect": [["2021"], ["march", "03-01", "mar "]]}
+{"q": "What is the state file number on my birth certificate?", "kind": "facts", "expect": [["#13690004512"]]}
+{"q": "Who are my parents?", "kind": "facts", "expect": [["anna"], ["robert"]]}
+{"q": "หนังสือเดินทางของฉันหมดอายุเมื่อไหร่", "kind": "thai", "expect": [["2031", "2574"]]}
+{"q": "เลขบัตรประชาชนของฉันคืออะไร", "kind": "thai", "expect": [["#1234567890123"]]}
+{"q": "ยอดเงินคงเหลือในบัญชีกสิกรไทยเท่าไหร่", "kind": "thai", "expect": [["#22944015"]]}
+{"q": "What expires in the next 12 months?", "kind": "expires", "expect": [["driver", "licen", "d1234567"], ["thai id", "national id", "บัตรประจำตัว", "id card"]]}
+{"q": "Is my driving licence still valid?", "kind": "expires", "expect": [["2026"], ["12-20", "december 20", "20 december", "dec 20", "20 dec", "12/20"]]}
+{"q": "Which of my passports is still valid?", "kind": "expires", "expect": [["a12345678", "2031"]]}
+{"q": "Does the salary on my W-2 match my employment letter?", "kind": "multi", "expect": [["#84250"], ["yes", "match", "same", "consistent"]]}
+{"q": "Is the address on my driver licence the same as on my PG&E bill?", "kind": "multi", "expect": [["1234 main"], ["yes", "same", "match"]]}
+{"q": "Which ID documents do I have?", "kind": "multi", "expect": [["passport"], ["driver", "licen"], ["thai", "national id"]]}
