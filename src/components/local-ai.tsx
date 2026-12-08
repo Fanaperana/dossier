@@ -431,7 +431,7 @@ export function LocalAiSettings() {
                 </div>
                 {r.role === 'embed' && (
                   <div className="mt-1 text-[12px] text-faint">
-                    {models.embed_engine === 'llama' ? 'Runs on the graphics card (llama.cpp).' : 'Runs on the processor.'} Changing the search model or engine re-indexes your documents in the background.
+                    Runs on the processor, so the graphics card stays free for reading (about 0.1 s per search). Changing the search model or engine re-indexes your documents in the background.
                   </div>
                 )}
               </section>
