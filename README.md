@@ -38,7 +38,7 @@ For one person (or a family) who is tired of searching for the same documents ag
 
 - **Sweep**: pick folders or whole drives. Dossier finds photos (JPG, PNG, HEIC, TIFF, WebP), PDFs and Office files (DOCX, XLSX). It skips system, program, code, game and cache folders, icons and huge files. A second sweep reads only new or changed files. Your files are never moved, renamed or changed.
 - **Read**: the PDF text layer first, OCR for photos and scans (Windows OCR on Windows, Tesseract on macOS and Linux and for Thai on Windows without the Thai OCR pack), and a local vision model for scripts OCR misses and for blurred or shaken photos where OCR finds almost nothing. Thai Buddhist-era dates (2570) become Gregorian (2027).
-- **Understand**: a local model names each file and fills in its facts and tags. Built in: Dossier runs Qwen3-VL 8B itself in a helper process (`dossier-ai`, llama.cpp), with models downloaded from Hugging Face (pinned, SHA-256 checked; the download screen comes in the next stage). Or use your own [Ollama](https://ollama.com). Photos with no text are skipped without AI. Exact duplicates are found by hash.
+- **Understand**: a local model names each file and fills in its facts and tags. Built in: Dossier runs Qwen3-VL 8B itself in a helper process (`dossier-ai`, llama.cpp) that ships with the app; on first start Home offers to download the models from Hugging Face (pinned, SHA-256 checked) and Settings → Local AI picks, downloads, imports and deletes models per role. Or use your own [Ollama](https://ollama.com). Photos with no text are skipped without AI. Exact duplicates are found by hash.
 - **Inbox**: found files wait for a yes or no. Press `A` to add, `I` to ignore. Optional: add the files the AI is at least 85% sure about by themselves.
 - **Find**: keyword search (SQLite FTS5), search by meaning (local embeddings), and intent: "proof of address" lists bills, bank statements and other address proofs, newest first. Filter by type, country, tag and status (valid, expiring within 90 days, expired). `Ctrl K` searches from anywhere.
 - **Packs**: checklists for forms (visa, rental, bank KYC, US tax, Thai visa extension, licence renewal, or your own). Dossier picks the best document for each line (still valid, new enough) and exports one merged PDF or a zip with clear names.
@@ -73,16 +73,8 @@ For one person (or a family) who is tired of searching for the same documents ag
 ## Requirements
 
 - Windows 10 or 11, macOS 11 or later, or Linux (built and tested on Ubuntu 22.04; needs WebKitGTK 4.1). See [Platforms](#platforms) for what was checked where.
-- For the AI (optional but recommended): about 6.5 GB of disk for the built-in models (Qwen3-VL 8B with its vision projector, 5.8 GB, and Qwen3-Embedding 0.6B, 0.65 GB) and a GPU with 8 GB or more. The models are not in the installer yet (stage 2 adds the download screen); for now, from a checkout:
-
-  ```
-  cd crates/ai-helper && CARGO_TARGET_DIR=../../target/ai cargo build --release --features cuda   # or vulkan, metal, none = CPU
-  cd ../.. && cargo run --release -p dossier-core --example models -- download qwen3-vl-8b-instruct
-  cargo run --release -p dossier-core --example models -- download qwen3-embedding-0.6b
-  ```
-
-  Or use your own [Ollama](https://ollama.com) (Settings → AI engine → My own Ollama) with `qwen3-vl:8b-instruct`, `qwen3:8b` and `nomic-embed-text`. Use the `-instruct` vision model: the plain `qwen3-vl:8b` tag is a thinking model.
-- To build the AI helper: LLVM (libclang, for bindgen) and, for `--features cuda`, the CUDA toolkit (built here with 13.1; set `CMAKE_CUDA_ARCHITECTURES` to your GPU for a faster build). The first build compiles llama.cpp (about 22 min with CUDA).
+- For the AI (optional but recommended): about 6.4 GB of disk for the built-in models (Qwen3-VL 8B with its vision projector, 5.8 GB, and Qwen3-Embedding 0.6B, 0.65 GB), 16 GB of memory and a GPU with 8 GB or more (less works, part of the model then runs on the processor). Nothing else to install: the AI program ships with Dossier, and the first start offers to download the models (Home → **Download local AI**, or Settings → Local AI). Or use your own [Ollama](https://ollama.com) (Settings → Local AI → Ollama) with `qwen3-vl:8b-instruct`, `qwen3:8b` and `nomic-embed-text`. Use the `-instruct` vision model: the plain `qwen3-vl:8b` tag is a thinking model.
+- To build the AI helper: LLVM (libclang, for bindgen), CMake and, per GPU backend, the Vulkan SDK (default on Windows and Linux), Xcode (Metal, macOS) or the CUDA toolkit (`--cuda`; built here with 13.1, `CMAKE_CUDA_ARCHITECTURES` in `.cargo/config.toml` is set to this PC's GPU, change it for yours). The helper depends on the private repository `Fanaperana/llm-runtime` (a pinned llama.cpp): your git must be able to read it. The first build compiles llama.cpp (about 22 min with CUDA).
 - To build, on every OS: Rust (stable, 2024 edition), Node 22, pnpm, CMake and a C++ compiler (Tesseract is compiled from source once).
   - Windows: the Visual Studio C++ build tools and Strawberry Perl (for the vendored OpenSSL of SQLCipher).
   - macOS: the Xcode command line tools and CMake (`xcode-select --install`, `brew install cmake`).
@@ -118,9 +110,29 @@ pnpm tauri dev
 
 The first build compiles OpenSSL, Tesseract and Leptonica and takes about 15 to 25 minutes. Later builds take about 30 s.
 
-Installers: `pnpm tauri build` writes NSIS and MSI installers on Windows (`target/release/bundle/nsis/`, `msi/`),
-an app and a DMG on macOS (`macos/`, `dmg/`), and an AppImage and a .deb on Linux (`appimage/`, `deb/`).
-pdfium ships inside each (macOS: `Contents/Frameworks`). The `Installers` GitHub workflow builds all three.
+The built-in AI helper is its own Cargo workspace. In development the app finds it in `target/ai/release`:
+
+```
+pnpm build:ai --cuda                         # or no flag: Vulkan (Windows, Linux) / Metal (macOS); --cpu for no GPU
+```
+
+`scripts/build-ai-helper.mjs` builds `dossier-ai` and copies it to `src-tauri/binaries/dossier-ai-<target-triple>`
+(gitignored), where the installer build picks it up as a sidecar.
+
+Installers: `pnpm build:ai` first, then `pnpm build:app` (`tauri build` with `src-tauri/tauri.sidecar.conf.json`,
+which bundles the helper next to the app). It writes NSIS and MSI installers on Windows
+(`target/release/bundle/nsis/`, `msi/`), an app and a DMG on macOS (`macos/`, `dmg/`), and an AppImage and a .deb
+on Linux (`appimage/`, `deb/`). pdfium ships inside each (macOS: `Contents/Frameworks`). Plain `pnpm tauri build`
+still works and makes an installer without the built-in AI (Ollama only). The Release GitHub workflow builds all
+three with the helper.
+
+**CI.** `.github/workflows/ci.yml` runs the gate on the three systems, and builds and tests the helper (CPU
+features) when the secret `LLM_RUNTIME_SSH_KEY` is set; without it the helper jobs are skipped with a notice. The
+release workflow needs the secret. To set it up (once, by the owner): make an SSH key pair
+(`ssh-keygen -t ed25519 -f llm-runtime-ci -N ""`), add the public half to `Fanaperana/llm-runtime` as a
+**read-only deploy key** (Settings → Deploy keys), and the private half to this repository as the Actions secret
+`LLM_RUNTIME_SSH_KEY` (Settings → Secrets and variables → Actions). CI then reads llm-runtime over SSH
+(`CARGO_NET_GIT_FETCH_WITH_CLI=true` and a git `insteadOf` rule, set in CI only).
 
 ## How it works
 

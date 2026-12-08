@@ -267,3 +267,27 @@ for folder pickers, `-Cancel` to cancel, `-Title "Print" -Cancel` for the print 
 | W39 | Sidebar Add files ("Add documents to the vault") via the dialog | Files added |
 | W40 | Sources → Add folder ("Choose a folder to sweep") via the folder picker | Source added |
 | W41 | Exports and vault folders via the dialogs: "Save a decrypted copy", "Export decrypted copies", "Export the pack (decrypted)", "Export the page", "Export a decrypted copy", "Open a vault folder (it has vault.json)", "Choose where the vault lives" | Each writes the file or picks the folder |
+
+## X. Built-in AI
+
+Run with a throwaway models folder (`DOSSIER_MODELS_DIR`, so the real 6 GB models are not touched) for the
+first-run and download checks, then with the real models folder for the installed state.
+
+| ID | Action | Expected |
+| --- | --- | --- |
+| X1 | Home with no models and no Ollama | Card "Download local AI (about N GB)": reads and sorts on this PC, nothing leaves it; Download, Not now, I have a model file |
+| X2 | Not now | Card leaves Home and stays gone after a reload; Settings still shows it |
+| X3 | Settings → Local AI: engine buttons Built-in / Ollama / Off | Selected button saved; the status line follows (Off: keywords only; Ollama: its status; Built-in: what is ready or missing) |
+| X4 | Built-in: the three roles | Vision & reading, Brain for Ask and forms, Search embeddings, each with its registry models: size, RAM, VRAM, licence, state |
+| X5 | Pick another model for a role | "in use" moves; saved after reload |
+| X6 | Download the embedding model (0.65 GB) | Progress bar, size, speed, time left, Cancel; sidebar "Downloading local AI" with a bar |
+| X7 | Cancel, then Resume | Row shows "N% downloaded" and Resume; Resume continues from that size (not from 0) |
+| X8 | Download finishes | Row turns "installed"; status line updates; sidebar item gone |
+| X9 | Delete an installed model (bin, then Delete; also Keep) | Keep cancels; Delete removes the files and the row says not installed |
+| X10 | Import a model file… with an unknown file | Refused: "not one of the models Dossier knows" |
+| X11 | Import a model file… with a known file (copy, and "Use it where it is") | Installed (copy) or linked |
+| X12 | Memory warning | A model above this PC's RAM or VRAM shows the amber warning |
+| X13 | Ollama engine | Address and the three model fields with installed/missing; address not on this PC refused |
+| X14 | First-run card: Download | All missing models start; progress on the card and in the sidebar; Cancel stops them all |
+| X15 | Installed state (real models folder) | Status line "Built-in AI is ready and runs on <GPU>"; embeddings line says graphics card or processor |
+| X16 | Keywords while downloading | Search and filing work during a download (keywords) |

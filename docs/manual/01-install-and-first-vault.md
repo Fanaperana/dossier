@@ -4,13 +4,14 @@
 
 - **A computer with Windows 10 or 11.** Windows reads the text in photos and scans with its built-in OCR.
   Support for macOS and Linux is being added. There, Dossier reads text with Tesseract instead of the Windows OCR.
-- **About 12 GB of free disk space** for the local AI models, if you want the AI (recommended).
-  A graphics card with 8 GB of memory or more makes the AI fast. Without one it works, but slowly.
-- **Ollama** (optional, free) to run the AI on your PC. Without it, Dossier sorts files by keywords only.
+- **About 7 GB of free disk space** for the local AI models, if you want the AI (recommended), and **16 GB of
+  memory**. A graphics card with 8 GB of memory or more makes the AI fast. Without one it works, but slowly.
+  The AI is built in: no other program is needed. (If you already run Ollama, Dossier can use it instead.)
 - **HEIC photos** (from iPhones): on Windows, install the free *HEIF Image Extensions* from the Microsoft Store.
   On Linux, the system needs `libheif`. On macOS nothing extra is needed.
 
-Dossier has no account and no cloud. It does not need the internet, except to download Ollama and its models once.
+Dossier has no account and no cloud. It does not need the internet, except to download the AI models once (from
+Hugging Face; each file is checked before use).
 
 ## Install Dossier
 
@@ -20,22 +21,21 @@ Dossier has no account and no cloud. It does not need the internet, except to do
 
 Note: To build Dossier yourself from the source code, follow the README in the main folder of the project.
 
-## Set up the local AI (optional, 15 minutes)
+## Set up the local AI (one download)
 
-You can do this now or later. Chapter 13 has the details.
+The AI comes with Dossier; only its models are downloaded, once, after you open your first vault:
 
-1. Download Ollama from [ollama.com](https://ollama.com) and install it.
-2. Open a terminal (on Windows: **PowerShell**) and run these three commands, one at a time:
+1. On **Home**, a card says **Download local AI (about 6.4 GB)**: *Reads and sorts your documents on this PC;
+   nothing leaves it.*
+2. Click **Download**. The download runs in the background (about 2 minutes at 60 MB/s); the sidebar shows
+   **Downloading local AI** with a progress bar. You can use Dossier meanwhile: until the AI is there, files are
+   sorted by keywords.
+3. When it is done, the card goes away and new files are read by the AI. **Settings → Local AI** says
+   *Built-in AI is ready*.
 
-   ```
-   ollama pull qwen3-vl:8b-instruct
-   ollama pull qwen3:8b
-   ollama pull nomic-embed-text
-   ```
-
-   Each one downloads a model. The first is the largest.
-3. Later, in Dossier, open **Settings**. The **Local AI** card says **Ollama is running with N models.** and each
-   model shows a green **installed**.
+**Not now** hides the card; the download stays in **Settings → Local AI**. **I have a model file** imports model
+files you already have (for example from another PC). Chapter 13 has the details, other models, and how to use your
+own Ollama instead.
 
 ## Create your first vault
 

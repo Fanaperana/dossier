@@ -8,43 +8,101 @@ and **This vault**. Changes save at once; there is no Save button.
 
 ## Local AI
 
-*Ollama on this PC reads each file and fills in type, country, holder, dates and tags. Documents are never sent
-anywhere else.*
+*The AI on this PC reads each file and fills in type, country, holder, dates and tags, answers in Ask Dossier and
+finds documents by meaning. Documents are never sent anywhere else.*
+
+### AI engine
+
+At the top, choose the engine with three buttons:
+
+| Button | What it does |
+| --- | --- |
+| **Built-in** | Dossier's own AI (the `dossier-ai` program that comes with Dossier). Needs no other program. You download its models once, below. |
+| **Ollama** | Models you run yourself in [Ollama](https://ollama.com) on this PC. |
+| **Off** | *Files are sorted by keywords only.* Ask Dossier, search by meaning, Ask AI in pages and Fill from my vault are off. |
+
+Under the buttons, a status line says in plain words what works, for example
+*Built-in AI is ready and runs on NVIDIA GeForce RTX 3060 (CUDA). Nothing leaves this PC.*, or what is missing, for
+example *The built-in AI has no models yet. Download them below; until then files are sorted by keywords.*
+Click **Check again** after you change something outside Dossier.
+
+Until you choose, Dossier picks for you: the built-in AI when its models are on this PC, else Ollama.
+
+### Built-in: models per role
+
+The built-in AI has three roles. Each role lists the models that can do it; the round button picks the one in use
+(marked **in use**).
+
+| Role | What it does | Default |
+| --- | --- | --- |
+| **Vision & reading** | *Reads photos and scans in any script and files each document.* | Qwen3-VL 8B Instruct (5.8 GB) |
+| **Brain for Ask and forms** | *Answers questions in Ask Dossier, writes pages and fills forms.* | Qwen3-VL 8B Instruct (the same file, so only one model sits in memory) |
+| **Search embeddings** | *Finds documents by meaning, in any language, not only by their words.* | Qwen3-Embedding 0.6B (0.65 GB) |
+
+Each model row shows its download size, the memory it needs (**RAM**, and **VRAM** on the graphics card) and its
+licence. On the right:
+
+- **installed** (or **linked**, for a file used where it is) with a bin button. Click the bin, then **Delete**, to
+  remove the model's files from this PC (a linked file is only forgotten: *your file is kept*). **Keep** cancels.
+- **not installed** with **Download**. While it downloads, the row shows a progress bar, the size so far, the speed,
+  the time left and **Cancel**. **Cancel** keeps what was downloaded: the button then says **Resume** and the pill
+  shows how much is there (for example *41% downloaded*).
+
+An amber line under a model warns when this PC is below what it needs, for example *The graphics card has 6 GB;
+Qwen3-VL 8B Instruct wants 8 GB, so part of it runs on the processor (slower).* or *This PC has 8 GB of memory;
+… needs 16 GB. It may fail or make the PC slow.* The model still works where it can; it is a warning, not a block.
+
+Under the search role, a line says whether embeddings run *on the graphics card (llama.cpp)* or *on the processor*.
+Changing the search model, or the engine that runs it, re-indexes your documents in the background; search by words
+works meanwhile.
+
+At the bottom:
+
+- **Import a model file…** opens a file picker for a model file you already have (`.gguf`, or the embedding model's
+  `tokenizer.json`). Dossier checks that it is exactly one of the files it knows (size and SHA-256) and copies it to
+  its models folder. Tick **Use it where it is (no copy)** to use a large file on another drive without copying it.
+  A file Dossier does not know is refused: *this file is not one of the models Dossier knows*.
+- The folder where models are kept, and a line about this PC, for example *This PC: 64 GB memory, NVIDIA GeForce
+  RTX 3060 12 GB.*
+
+Downloads come from Hugging Face only, at a fixed version, and every file is checked by SHA-256 before use. A file
+that fails the check is removed. Downloads keep going when you leave Settings: the sidebar shows **Downloading local
+AI** with a progress bar until they finish. Click it to come back here.
+
+### First start: Download local AI
+
+When no AI can run (no built-in models and no Ollama answering), Home and this card show
+**Download local AI (about 6.4 GB)**: *Reads and sorts your documents on this PC; nothing leaves it.*
+
+| Button | What it does |
+| --- | --- |
+| **Download** | Downloads the models of the three roles in the background (**Resume download** after a cancel). You can use Dossier meanwhile: files are sorted by keywords until the AI is there, then the AI reads new files. |
+| **Not now** | Hides the card on Home. It stays here in Settings. |
+| **I have a model file** | The same as **Import a model file…** above. |
+| **Cancel** | Shown while downloading. Stops all the downloads and keeps what is there. |
+
+### Ollama
+
+With **Ollama**, the card shows:
 
 | Setting | What it does |
 | --- | --- |
-| **Use local AI** | Off: *files are sorted by keywords only*. Ask Dossier, Ask AI in pages and Fill from my vault need it on. |
 | **Ollama address** | Where Ollama listens. Default `http://127.0.0.1:11434`. *Only addresses on this PC are accepted.* |
 | **Vision model** | *Reads photos and scans directly, including Thai and other scripts that OCR misses.* Default `qwen3-vl:8b-instruct`. |
 | **Text model** | *Used when there is no page image (Office files) or no vision model.* Also answers Ask Dossier. Default `qwen3:8b`. |
 | **Search model** | *Lets search find documents by meaning, not only by words.* Default `nomic-embed-text`. |
 
 Each model field shows a green **installed** or an amber **missing** with the command to get it, for example
-`ollama pull qwen3:8b`. The fields suggest the model names Ollama has.
+`ollama pull qwen3:8b`. The fields suggest the model names Ollama has. The status line says *Ollama is running with
+N models.*, or what is wrong, for example *Local AI is not running. Start Ollama, or turn local AI off.*
 
-The line at the bottom says *Ollama is running with N models.*, or what is wrong, for example
-*Local AI is not running. Start Ollama, or turn local AI off.* Click **Check again** after you fix it.
+To set up Ollama: install it from [ollama.com](https://ollama.com), then run in a terminal
+`ollama pull qwen3-vl:8b-instruct`, `ollama pull qwen3:8b` and `ollama pull nomic-embed-text`, and click
+**Check again**. Use the `-instruct` vision model: the plain `qwen3-vl:8b` "thinks" for a long time before each answer.
 
-### Set up Ollama, step by step
-
-1. Install Ollama from [ollama.com](https://ollama.com). On Windows it starts by itself and sits in the system tray.
-2. Open a terminal (on Windows: PowerShell) and run:
-
-   ```
-   ollama pull qwen3-vl:8b-instruct
-   ollama pull qwen3:8b
-   ollama pull nomic-embed-text
-   ```
-
-3. In Dossier, open **Settings** and click **Check again**. All three models show **installed**.
-4. Make sure **Use local AI** is on.
-
-Note: Use the `-instruct` vision model. The plain `qwen3-vl:8b` model "thinks" for a long time before each answer and
-makes every file slow.
-
-Note: The address must be on this PC. Any other address is refused with
-*invalid input: the AI address must be on this PC (http://127.0.0.1 or http://localhost)* and the field goes back to the
-saved address. Dossier never uses a cloud AI.
+Note: The Ollama address must be on this PC. Any other address is refused with
+*invalid input: the AI address must be on this PC (http://127.0.0.1 or http://localhost)* and the field goes back to
+the saved address. Dossier never uses a cloud AI.
 
 ## Autopilot
 
