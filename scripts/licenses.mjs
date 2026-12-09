@@ -137,7 +137,7 @@ const read = (...p) => {
 add({ kind: 'font', name: 'Noto Sans Thai', license: 'OFL-1.1', url: 'https://fonts.google.com/noto/specimen/Noto+Sans+Thai', note: 'Embedded in merged PDF exports.', texts: [keepText(read('crates', 'core', 'assets', 'fonts', 'OFL.txt'))].filter(Boolean) });
 add({ kind: 'data', name: 'EFF large wordlist (Diceware)', license: 'CC-BY-3.0', url: 'https://www.eff.org/dice', note: 'Used to suggest Diceware passphrases.', texts: [keepText(read('crates', 'core', 'assets', 'wordlists', 'NOTICE.md'))].filter(Boolean) });
 const pdfiumDir = path.join(root, 'src-tauri', 'resources', 'pdfium');
-const pdfiumVersion = read('src-tauri', 'resources', 'pdfium', 'VERSION.txt')?.trim().split('\n')[0] ?? '';
+const pdfiumVersion = read('src-tauri', 'resources', 'pdfium', 'VERSION.txt')?.trim().split(/\s+/)[0] ?? '';
 const pdfiumNotices = existsSync(path.join(pdfiumDir, 'licenses')) ? readdirSync(path.join(pdfiumDir, 'licenses')).sort() : [];
 add({ kind: 'library', name: 'pdfium', version: pdfiumVersion, license: 'BSD-3-Clause AND Apache-2.0', url: 'https://pdfium.googlesource.com/pdfium/', note: 'Renders PDF pages. Prebuilt by bblanchon/pdfium-binaries.', texts: textsOf(pdfiumDir) });
 for (const f of pdfiumNotices) {

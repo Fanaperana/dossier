@@ -86,7 +86,9 @@ export async function downloadUpdate() {
     });
     set({ phase: 'ready' });
   } catch (e) {
-    set({ phase: 'available', error: e instanceof Error ? e.message : String(e) });
+    // A bad signature, a broken download or no network: nothing was installed.
+    const why = e instanceof Error ? e.message : String(e);
+    set({ phase: 'available', error: `The update was not installed: its download or signature check failed (${why}).` });
   }
 }
 

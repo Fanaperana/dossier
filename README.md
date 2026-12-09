@@ -268,6 +268,30 @@ of the tag `tax`, and `[[[[file:x]]` not read as a link.
 
 End-to-end UI tests drive the real window from the user's side with the [Tauri MCP server](https://github.com/hypothesi/mcp-server-tauri): run `pnpm dev:app` (it loads `tauri-plugin-mcp-bridge`, debug builds only, bound to 127.0.0.1), then connect an MCP client to port 9223. `scripts/ui-tour*.mjs` do the same over the WebView2 debug port.
 
+**Large vault** (`examples/large_vault`, 2026-12-08, Windows 11, release build): 5,000 fake text documents of 13
+types with dates, holders and 0 to 3 tags, added through the core API (no AI), then the steps a user takes. Before:
+schema 4 (0.1.1); after: schema 5, which adds a covering index for the document list and a map from each document to
+its full-text row (the full-text `id` column cannot be indexed, so every import and edit read the whole full-text
+table). Pack checks now read the text only of documents of the right type. "Before" was measured on the vault the
+before-code made; "after" on a vault the after-code made (the migration of the 5,000-document vault took 1.4 s, once,
+at its first unlock).
+
+| Measure (5,000 documents) | Before | After |
+| --- | --- | --- |
+| Add a document (encrypt file, index, full text) | 42.0 ms each (210 s in all) | 3.7 ms each (18.3 s) |
+| Unlock (Argon2id 64 MiB, then the index) | 0.17 s | 0.18 s |
+| Keyword search and its list, 50 queries: p50 / p95 | 121 / 142 ms | 46 / 50 ms |
+| Documents list, all 5,000 | 187 ms | 13 ms |
+| Facets (types, countries, tags, status) | 159 ms | 6 ms |
+| List of one tag (481 documents) | 96 ms | 7 ms |
+| Check of all 6 packs | 1,386 ms (231 ms each) | 208 ms (35 ms each) |
+| Backup: time / size | 1.96 s / 49.4 MB | 1.30 s / 51.3 MB |
+| Restore (5,002 files, every one hashed) | 7.0 s | 5.1 s |
+| Sweep of a 5,000-file source, nothing changed | 0.07 s | 0.07 s |
+| Vault on disk | 47.8 MB | 49.6 MB |
+
+Restore and the first sweep are mostly file creation on Windows (with real-time antivirus); they were not changed.
+
 Built-in AI on 2026-12-08 (RTX 3060 12 GB, Qwen3-VL 8B Q4_K_M for vision, Qwen3.5 4B for answers, Qwen3-Embedding 0.6B on the CPU;
 details and the choices behind them in `docs/decisions/builtin-ai.md`):
 

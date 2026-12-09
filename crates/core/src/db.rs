@@ -214,6 +214,22 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE packs ADD COLUMN icon TEXT NOT NULL DEFAULT '';
     ALTER TABLE packs ADD COLUMN tone TEXT NOT NULL DEFAULT '';
     "#,
+    // 5: the document list without reading the text. The summary columns come after `text` and
+    // `embedding` in a row, so listing (and sorting by added_at) read every document's whole
+    // text from disk and decrypted it; this index holds all of them (a covering index).
+    // And the full-text row of each document, so an edit or import updates it without reading
+    // the whole full-text table (its `id` column cannot be indexed).
+    // Measured on 5,000 documents: examples/large_vault, README "Tests and measurements".
+    r#"
+    CREATE TABLE documents_fts_rows (
+        doc_id TEXT PRIMARY KEY,
+        fts_rowid INTEGER NOT NULL
+    );
+    DELETE FROM documents_fts WHERE id NOT IN (SELECT id FROM documents);
+    INSERT INTO documents_fts_rows(doc_id, fts_rowid) SELECT id, max(rowid) FROM documents_fts GROUP BY id;
+    DELETE FROM documents_fts WHERE rowid NOT IN (SELECT fts_rowid FROM documents_fts_rows);
+    CREATE INDEX documents_list ON documents(added_at, id, title, doc_type, country, holder, doc_number, issuer, issue_date, expiry_date, file_name, ext, mime, size, pages, thumb, ai_state, starred, source_path, updated_at);
+    "#,
 ];
 
 /// The schema version of an open index (`PRAGMA user_version`).

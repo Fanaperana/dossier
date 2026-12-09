@@ -80,6 +80,12 @@ fn check_release(tag: &str, schema_before: i64) {
     assert!(v.blobs.get(&old).unwrap().starts_with(b"ELECTRIC BILL FAKE UTILITY ALPHA"));
 
     // Search over the migrated full-text index.
+    // Migration 5 mapped each document's full-text row (one per document, none left over).
+    let (mapped, fts): (i64, i64) = {
+        let c = v.conn().unwrap();
+        (c.query_row("SELECT count(*) FROM documents_fts_rows", [], |r| r.get(0)).unwrap(), c.query_row("SELECT count(*) FROM documents_fts", [], |r| r.get(0)).unwrap())
+    };
+    assert_eq!((mapped, fts), (3, 3));
     let hits = dossier_core::search::search(&v, "W-2 wage", None).unwrap();
     assert_eq!(hits.first().map(String::as_str), Some(w2), "{hits:?}");
 

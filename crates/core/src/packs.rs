@@ -332,19 +332,20 @@ fn has_word(hay: &str, w: &str) -> bool {
     })
 }
 
-/// Documents (by id) whose title, tags, summary, fields or text hold one of the words.
-fn with_words(vault: &Vault, words: &[String]) -> Result<std::collections::HashSet<String>> {
+/// Of `ids`, the documents whose title, tags, summary, fields or text hold one of the words.
+/// Only the given documents (those that already match the item's type) are read: reading every
+/// document's text took most of a pack check on a large vault.
+fn with_words<'a>(vault: &Vault, words: &[String], ids: impl Iterator<Item = &'a str>) -> Result<std::collections::HashSet<String>> {
     let conn = vault.conn()?;
     let mut st = conn.prepare_cached(
-        "SELECT d.id, d.title || ' ' || d.summary || ' ' || d.fields_json || ' ' || d.text || ' ' || COALESCE((SELECT group_concat(tag, ' ') FROM doc_tags WHERE doc_id = d.id), '') FROM documents d",
+        "SELECT d.title || ' ' || d.summary || ' ' || d.fields_json || ' ' || d.text || ' ' || COALESCE((SELECT group_concat(tag, ' ') FROM doc_tags WHERE doc_id = d.id), '') FROM documents d WHERE d.id = ?1",
     )?;
-    let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
     let mut out = std::collections::HashSet::new();
-    for row in rows {
-        let (id, hay) = row?;
+    for id in ids {
+        let Some(hay) = st.query_row([id], |r| r.get::<_, String>(0)).optional()? else { continue };
         let hay = hay.to_lowercase();
         if words.iter().any(|w| has_word(&hay, w)) {
-            out.insert(id);
+            out.insert(id.to_string());
         }
     }
     Ok(out)
@@ -413,8 +414,11 @@ fn evaluate(vault: &Vault, pack: Pack, user_picks: &BTreeMap<String, String>, sc
     let today = crate::today();
     let mut items = Vec::new();
     for it in &pack.items {
-        let worded = if it.words_any.is_empty() { None } else { Some(with_words(vault, &it.words_any)?) };
-        let mut options: Vec<DocSummary> = all.iter().filter(|d| matches(it, d) && worded.as_ref().is_none_or(|w| w.contains(&d.id))).cloned().collect();
+        let mut options: Vec<DocSummary> = all.iter().filter(|d| matches(it, d)).cloned().collect();
+        if !it.words_any.is_empty() {
+            let worded = with_words(vault, &it.words_any, options.iter().map(|d| d.id.as_str()))?;
+            options.retain(|d| worded.contains(&d.id));
+        }
         // Good ones first. Then, for items that must stay valid, the one valid the longest
         // (a passport to 2031 beats a licence that ends next month); else the freshest. Ties (no
         // dates) go newest added first, so a document just added is among the options offered.
