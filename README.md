@@ -104,20 +104,46 @@ updates itself; a `.deb` is updated by installing the new `.deb`.
 
 Setting up the signing key (once, by the owner; Dossier's code never creates keys):
 
-1. Make the key pair on your own PC: `pnpm tauri signer generate -w ~/.tauri/dossier.key` (choose a password). It
-   writes the private key to `~/.tauri/dossier.key` and the public key to `~/.tauri/dossier.key.pub`. Keep the
-   private key and its password safe and off the repository: losing it means installed copies can no longer update.
-2. Put the public key (the one line of text in `dossier.key.pub`) into `src-tauri/tauri.conf.json` →
+1. Make the key pair on your own PC, from the repository folder. The command asks for a password twice; keep it in a
+   password manager.
+
+   ```sh
+   pnpm tauri signer generate -w ~/.tauri/dossier.key
+   ```
+
+   PowerShell: `pnpm tauri signer generate -w "$HOME\.tauri\dossier.key"`. It writes the private key to
+   `dossier.key` and the public key to `dossier.key.pub` in that folder. Add `--ci` for a key with no password: then
+   the key file alone can sign updates, so keep it only on your own devices and in your backup, and skip the password
+   secret in step 4 (the release signs with an empty password; checked with `pnpm tauri signer sign`). If the file exists, the command refuses to
+   overwrite it: never replace a key that a release already used.
+2. Back up `dossier.key` and its password outside this PC (for example in the password manager as an attachment).
+   Never commit the private key. If you lose the key or the password, installed copies can no longer update: you must
+   make a new key, ship it in a release, and every user installs that release by hand.
+3. Put the public key (the one line of text in `dossier.key.pub`) into `src-tauri/tauri.conf.json` →
    `plugins.updater.pubkey` and commit it. It is not secret.
-3. Add two Actions secrets to this repository (Settings → Secrets and variables → Actions):
-   `TAURI_SIGNING_PRIVATE_KEY` (the content of `dossier.key`) and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`.
-4. Push a version tag. With the secret set, the release workflow adds `src-tauri/tauri.updater.conf.json`
+4. Add two Actions secrets to this repository, with the GitHub CLI or in Settings → Secrets and variables → Actions.
+   `gh secret set` reads the value from standard input or asks for it; nothing goes into the shell history.
+
+   ```sh
+   gh secret set TAURI_SIGNING_PRIVATE_KEY < ~/.tauri/dossier.key
+   gh secret set TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+   gh secret list
+   ```
+
+   PowerShell, first line: `gh secret set TAURI_SIGNING_PRIVATE_KEY --body (Get-Content "$HOME\.tauri\dossier.key" -Raw -ErrorAction Stop)`.
+   Do not pipe `Get-Content` into `gh`: if the file is missing, the pipe still runs `gh` and it saves an empty secret.
+   Run `gh secret list` after step 4: the names you set must be there, made after the key.
+5. Push a version tag. With the secret set, the release workflow adds `src-tauri/tauri.updater.conf.json`
    (`createUpdaterArtifacts`), signs the installers (`.sig`) and tauri-action uploads `latest.json`; without it the
    release is built as before (no `latest.json`, so installed copies see no update) and the run shows a notice. A
    secret with an empty public key stops the release with an error.
+6. Check the release: its assets include `latest.json` and one `.sig` file next to each installer, and
+   `https://github.com/Fanaperana/dossier/releases/latest/download/latest.json` opens.
 
 Versions released before the public key is in the app (0.1.x) cannot update themselves: install the first version
-with the key by hand once.
+with the key by hand once. To test a real update, release version N with the key and install it by hand, then release
+N+1: in version N, Settings → About → **Check for updates** offers N+1, **Download** finishes, and **Restart to
+update** starts N+1 (About shows the new version).
 
 With the GitHub CLI: `gh release download --repo <owner>/dossier --pattern '*setup.exe'` (or `'*.dmg'`, `'*.deb'`).
 A new release is made by pushing a version tag: `git tag v0.1.1 && git push origin v0.1.1`.
