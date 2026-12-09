@@ -10,6 +10,6 @@ DOSSIER_PDFIUM_DIR = { value = "src-tauri/resources/pdfium", relative = true }
 # Shared llama.cpp build setup (sparse-skills: rust-cuda-builds): RTX 3060 only, one CUDA arch.
 CMAKE_CUDA_ARCHITECTURES = "86"
 
-# llm-runtime is a private GitHub repo: fetch it with git's own credentials.
+# Git dependencies (llm-runtime) are fetched with the git CLI.
 [net]
 git-fetch-with-cli = true

@@ -78,7 +78,7 @@ For one person (or a family) who is tired of searching for the same documents ag
 
 - Windows 10 or 11, macOS 11 or later, or Linux (built and tested on Ubuntu 22.04; needs WebKitGTK 4.1). See [Platforms](#platforms) for what was checked where.
 - For the AI (optional but recommended): about 9.2 GB of disk for the built-in models (Qwen3-VL 8B with its vision projector, 5.8 GB, for reading; Qwen3.5 4B, 2.7 GB, for answers; Qwen3-Embedding 0.6B, 0.65 GB, for search), 16 GB of memory and a GPU with 8 GB or more (less works, part of the model then runs on the processor). Nothing else to install: the AI program ships with Dossier, and the first start offers to download the models (Home → **Download local AI**, or Settings → Local AI). Or use your own [Ollama](https://ollama.com) (Settings → Local AI → Ollama) with `qwen3-vl:8b-instruct`, `qwen3:8b` and `nomic-embed-text`. Use the `-instruct` vision model: the plain `qwen3-vl:8b` tag is a thinking model.
-- To build the AI helper: LLVM (libclang, for bindgen), CMake and, per GPU backend, the Vulkan SDK (default on Windows and Linux), Xcode (Metal, macOS) or the CUDA toolkit (`--cuda`; built here with 13.1, `CMAKE_CUDA_ARCHITECTURES` in `.cargo/config.toml` is set to this PC's GPU, change it for yours). The helper depends on the private repository `Fanaperana/llm-runtime` (a pinned llama.cpp): your git must be able to read it. The first build compiles llama.cpp (about 22 min with CUDA).
+- To build the AI helper: LLVM (libclang, for bindgen), CMake and, per GPU backend, the Vulkan SDK (default on Windows and Linux), Xcode (Metal, macOS) or the CUDA toolkit (`--cuda`; built here with 13.1, `CMAKE_CUDA_ARCHITECTURES` in `.cargo/config.toml` is set to this PC's GPU, change it for yours). The helper depends on the public repository `Fanaperana/llm-runtime` (a pinned llama.cpp); cargo fetches it. The first build compiles llama.cpp (about 22 min with CUDA).
 - To build, on every OS: Rust (stable, 2024 edition), Node 22, pnpm, CMake and a C++ compiler (Tesseract is compiled from source once).
   - Windows: the Visual Studio C++ build tools and Strawberry Perl (for the vendored OpenSSL of SQLCipher).
   - macOS: the Xcode command line tools and CMake (`xcode-select --install`, `brew install cmake`).
@@ -180,12 +180,8 @@ still works and makes an installer without the built-in AI (Ollama only). The Re
 three with the helper.
 
 **CI.** `.github/workflows/ci.yml` runs the gate on the three systems, and builds and tests the helper (CPU
-features) when the secret `LLM_RUNTIME_SSH_KEY` is set; without it the helper jobs are skipped with a notice. The
-release workflow needs the secret. To set it up (once, by the owner): make an SSH key pair
-(`ssh-keygen -t ed25519 -f llm-runtime-ci -N ""`), add the public half to `Fanaperana/llm-runtime` as a
-**read-only deploy key** (Settings → Deploy keys), and the private half to this repository as the Actions secret
-`LLM_RUNTIME_SSH_KEY` (Settings → Secrets and variables → Actions). CI then reads llm-runtime over SSH
-(`CARGO_NET_GIT_FETCH_WITH_CLI=true` and a git `insteadOf` rule, set in CI only).
+features) on each of them. `Fanaperana/llm-runtime` is public, so CI and the release workflow need no key to
+fetch it.
 
 ## Vault format and upgrades
 

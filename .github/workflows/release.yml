@@ -31,27 +31,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       TESSERACT_RS_CACHE_DIR: ${{ github.workspace }}/.tesseract-rs
-      # The built-in AI helper reads the private repo Fanaperana/llm-runtime with the git CLI over ssh.
-      CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
     steps:
       - uses: actions/checkout@v4
-
-      # The helper (built-in AI) is part of every installer: without the key there is no release.
-      - name: Check the llm-runtime key
-        shell: bash
-        env:
-          KEY: ${{ secrets.LLM_RUNTIME_SSH_KEY }}
-        run: |
-          if [ -z "$KEY" ]; then
-            echo "::error title=LLM_RUNTIME_SSH_KEY missing::The built-in AI helper needs the private repo Fanaperana/llm-runtime. Add a read-only deploy key to llm-runtime and its private key as the LLM_RUNTIME_SSH_KEY secret of this repo (README, section CI), then run the release again."
-            exit 1
-          fi
-      - uses: webfactory/ssh-agent@v0.10.0
-        with:
-          ssh-private-key: ${{ secrets.LLM_RUNTIME_SSH_KEY }}
-      - name: Read llm-runtime over ssh (CI only)
-        shell: bash
-        run: git config --global url."git@github.com:Fanaperana/".insteadOf "https://github.com/Fanaperana/"
 
       - name: Linux build dependencies
         if: runner.os == 'Linux'
