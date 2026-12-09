@@ -249,7 +249,10 @@ documents, pages, Ask, packs, PDF editor, clipboard, delegation, settings, backu
 Thai and emoji names, an 81 MB file, password-protected and damaged files, double clicks). All were run in
 the real window on 2026-12-05: **101 pass, 26 failed and were fixed, 0 fail, 9 not drivable** (native file
 dialogs, print and OS drag-drop; for each, the command behind the dialog was run instead). Results per check:
-`docs/test-runs/`.
+`docs/test-runs/`. Area Y (updates, diagnostics, vault format, licences: 13 checks) ran on 2026-12-08: 11 pass, 2 failed and were
+fixed (a bare signature error message, a build hash shown as pdfium's version). A real signed update could not be
+installed there (no signing key may be made in that environment); the download, progress and refusal of an unsigned
+update were driven against a local `latest.json`.
 
 **Formal verification.** `docs/SPEC.md` states the invariants. They are checked four ways (results in
 `formal/RESULTS.md`):

@@ -1,8 +1,8 @@
 # 13. Settings
 
 Click **Settings** in the sidebar. The page has these cards, top to bottom: **Local AI**, **Autopilot**,
-**Text recognition (OCR)**, **Security**, **MCP server (delegation)**, **Appearance**, **Backup and new computer**
-and **This vault**. Changes save at once; there is no Save button.
+**Text recognition (OCR)**, **Security**, **MCP server (delegation)**, **Appearance**, **Backup and new computer**,
+**This vault** and **About**. Changes save at once; there is no Save button.
 
 ![Settings: the Local AI card](img/settings-ai.png)
 
@@ -202,9 +202,39 @@ See [chapter 12](12-backup-restore-and-new-pc.md).
 - **Location**: the vault folder.
 - **Created**: the date.
 - **Size on disk**: *Encrypted files, thumbnails and the index.*
+- **Vault format**: two numbers, for example `1.5` (the key file's format and the index version). *Older vaults are
+  upgraded when they open; a vault from a newer Dossier is refused, not changed.* A vault made by an earlier version of
+  Dossier opens in this one and is upgraded the first time you unlock it. You cannot go back: make a backup before you
+  install a new version if you may want the old one again.
 
 *Back up this folder like any other. It is useless without your passphrase or recovery key. Keep the recovery key on
 paper, away from this PC.*
+
+## About
+
+The last card.
+
+- **Dossier** and the version number (for example `0.1.1`), and your system (for example *Windows 11 (64-bit,
+  x86_64)*).
+- **Updates**. Dossier looks for a new version at most once a day when it starts, and when you click
+  **Check for updates**. It asks only this project's page on GitHub, and installs nothing by itself:
+  1. When a new version is there, a bar appears at the top of the window: *Dossier … is available.* with
+     **Download …** and **×** (later). The same button is here in About.
+  2. **Download** shows the progress (*Downloading… 40% of 18 MB*). Dossier checks the download's signature: a file
+     that was not signed by the Dossier project is refused and nothing is installed.
+  3. **Restart to update**: Dossier locks the vault, installs the new version and starts it. On Windows the installer
+     window may show for a moment. Unlock as usual.
+
+  The line under **Updates** says what happened last: *Dossier is up to date (checked … ago)*, *Version … is
+  available*, or *Could not check: …* (no internet, for example). A copy of Dossier built without the project's
+  update key says *This build cannot update itself. New versions are on the Releases page of the repository.*
+- **Copy diagnostics**: copies a short text about this PC and Dossier for a bug report: the versions, the number of
+  processor threads, the memory, the graphics card, which AI models are set up and installed, counts in this vault
+  (only numbers: documents, pages, packs and so on) and the last error messages. In the error messages, paths, file
+  names, quoted text, long numbers, tokens and e-mail addresses are replaced by `[path]`, `[text]`, `[number]` and
+  so on. Nothing is sent anywhere: paste it into an e-mail or an issue yourself, and read it first.
+- **Open-source licences**: the libraries, fonts, data and AI models Dossier uses, with their licences. Type in the
+  search field (a name, or a licence such as *MIT* or *OFL*); click a line to see its licence text.
 
 ## Activity
 

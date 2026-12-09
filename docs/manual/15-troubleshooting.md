@@ -159,6 +159,21 @@ Messages when you add files:
 | *Local AI is not running. Start Ollama, or turn local AI off.* | Start Ollama, then click **Check again**. |
 | *The port must be a whole number from 1024 to 65535.* | Type a port in that range. |
 | *No OCR language is installed.* | Add a language in Windows Settings → Time & language → Language. |
+| *Could not check: …* under **About → Updates** | No internet, or the project's page did not answer. Try again later; Dossier also tries again tomorrow. |
+| A red message after **Download** in the update bar (for example about a signature) | The file was not the one the Dossier project signed, or the download broke. Nothing was installed. Try again later; if it keeps happening, download the installer from the Releases page. |
+| *This build cannot update itself.* | This copy was built without the update key. Install new versions from the Releases page. |
+| *The licence list is not in this build.* | A development build: run `node scripts/licenses.mjs` and build again. |
+
+## Opening a vault
+
+| Message | What to do |
+| --- | --- |
+| *This vault was made by a newer version of Dossier (… format …; this app reads up to …). Update Dossier to open it. The vault was not changed.* | Install the newest Dossier (Settings → About → **Check for updates**, or the Releases page), then unlock again. Nothing in the vault was changed. |
+
+## Reporting a problem
+
+Settings → **About** → **Copy diagnostics**, then paste the text into your message. It holds versions, counts and
+recent error messages with paths, names and numbers removed. Read it before you send it.
 
 ## Backup and restore
 

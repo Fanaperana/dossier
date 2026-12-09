@@ -291,3 +291,25 @@ first-run and download checks, then with the real models folder for the installe
 | X14 | First-run card: Download | All missing models start; progress on the card and in the sidebar; Cancel stops them all |
 | X15 | Installed state (real models folder) | Status line "Built-in AI is ready and runs on <GPU>"; embeddings line says graphics card or processor |
 | X16 | Keywords while downloading | Search and filing work during a download (keywords) |
+
+## Y. Before 1.0: updates, diagnostics, vault format, licences
+
+Updates are driven against a local `latest.json` (a dev overlay with a placeholder public key and
+`dangerousInsecureTransportProtocol` for `http://127.0.0.1`), because no signing key may be made in the test
+environment: the download is expected to fail its signature check.
+
+| ID | Action | Expected |
+| --- | --- | --- |
+| Y1 | Settings → About | Version, OS line; Updates, Diagnostics, Open-source licences rows |
+| Y2 | A build with no public key | *This build cannot update itself…*; no Check for updates button; no check on start |
+| Y3 | Check for updates, no newer version | *Dossier is up to date (checked … ago)* |
+| Y4 | Check for updates, a newer version on the endpoint | Bar at the top *Dossier X is available.* with Download and ×; About shows *Version X is available* and Download |
+| Y5 | × on the bar | Bar gone; About still offers the download |
+| Y6 | Download an update that is not signed by the configured key | Progress, then an error; nothing installed; the app keeps running unlocked |
+| Y7 | Endpoint not reachable | *Could not check: …*; nothing else changes |
+| Y8 | Copy diagnostics | Clipboard text with versions, OS, CPU, RAM, GPU, AI, vault counts and recent errors; no vault name, path, user name, title, holder or document number |
+| Y9 | An error with a path happens (e.g. a bad passphrase, a missing file), then Copy diagnostics | The error is listed, scrubbed (`[path]`, `[number]`) |
+| Y10 | Open-source licences | Searchable list with counts; search *MIT*, *OFL*, *pdfium*, *qwen*; a row opens its licence text |
+| Y11 | This vault card | *Vault format 1.5* |
+| Y12 | Open a vault made by 0.1.0 (fixture copy) and unlock | Unlocks, documents, page, pack and token there; format now 1.5 |
+| Y13 | Open a vault marked newer (user_version raised) | Lock screen shows *This vault was made by a newer version of Dossier … not changed.* |
