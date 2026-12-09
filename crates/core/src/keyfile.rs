@@ -11,6 +11,10 @@ use crate::error::{Error, Result};
 pub const FILE_NAME: &str = "vault.json";
 const WRAP_AAD: &[u8] = b"dossier/dek/v1";
 
+/// The `vault.json` format this app writes and reads. Raise it only for a change an older app
+/// must not misread (it then refuses the vault instead of damaging it).
+pub const FORMAT: u32 = 1;
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct KeyFile {
     pub format: u32,
@@ -39,7 +43,7 @@ impl KeyFile {
         let rk = crypto::normalize_recovery_key(&recovery_key);
         let recovery = crypto::seal(&recovery_kdf.derive(rk.as_bytes())?, &dek.0, WRAP_AAD);
         let keyfile = KeyFile {
-            format: 1,
+            format: FORMAT,
             id: uuid::Uuid::new_v4().to_string(),
             name: name.trim().to_string(),
             created_at: crate::now(),
@@ -87,10 +91,8 @@ impl KeyFile {
     pub fn load(dir: &Path) -> Result<Self> {
         let p = dir.join(FILE_NAME);
         let text = std::fs::read_to_string(&p).map_err(|_| Error::NotFound(format!("no vault at {}", dir.display())))?;
+        check_format_of(&text)?;
         let kf: KeyFile = serde_json::from_str(&text).map_err(|e| Error::Corrupt(format!("vault.json: {e}")))?;
-        if kf.format != 1 {
-            return Err(Error::Corrupt(format!("vault format {} is newer than this app", kf.format)));
-        }
         Ok(kf)
     }
 
@@ -101,6 +103,38 @@ impl KeyFile {
         std::fs::rename(tmp, dir.join(FILE_NAME))?;
         Ok(())
     }
+}
+
+/// Refuse a `vault.json` written by a newer app before anything else touches the folder (the
+/// rotation journal, the index). Reads only the `format` field, so a newer layout still gets
+/// this clear message instead of a parse error.
+pub fn check_format(dir: &Path) -> Result<()> {
+    match std::fs::read_to_string(dir.join(FILE_NAME)) {
+        Ok(text) => check_format_of(&text),
+        Err(_) => Err(Error::NotFound(format!("no vault at {}", dir.display()))),
+    }
+}
+
+fn check_format_of(text: &str) -> Result<()> {
+    #[derive(Deserialize)]
+    struct Head {
+        format: u32,
+    }
+    let head: Head = serde_json::from_str(text).map_err(|e| Error::Corrupt(format!("vault.json: {e}")))?;
+    if head.format > FORMAT {
+        return Err(newer("vault file", u64::from(head.format), u64::from(FORMAT)));
+    }
+    if head.format == 0 {
+        return Err(Error::Corrupt("vault.json: format 0".into()));
+    }
+    Ok(())
+}
+
+/// The message for a vault from a newer Dossier.
+pub(crate) fn newer(what: &str, found: u64, max: u64) -> Error {
+    Error::NewerFormat(format!(
+        "This vault was made by a newer version of Dossier ({what} format {found}; this app reads up to {max}). Update Dossier to open it. The vault was not changed."
+    ))
 }
 
 fn unwrap_dek(kek: &Key, sealed: &Sealed) -> Result<Key> {
@@ -127,6 +161,24 @@ mod tests {
         assert!(matches!(nv.keyfile.unlock("wrong pass"), Err(Error::BadKey)));
         let typed = nv.recovery_key.to_lowercase().replace('-', " ");
         assert_eq!(nv.keyfile.unlock_with_recovery(&typed).unwrap().0, nv.dek.0);
+    }
+
+    #[test]
+    fn a_newer_format_is_refused_with_a_clear_message() {
+        let d = tempfile::tempdir().unwrap();
+        let nv = KeyFile::create("P", "first pass", KdfParams::new_fast(), KdfParams::new_fast()).unwrap();
+        nv.keyfile.save(d.path()).unwrap();
+        assert!(check_format(d.path()).is_ok() && KeyFile::load(d.path()).is_ok());
+        let mut v: serde_json::Value = serde_json::from_slice(&std::fs::read(d.path().join(FILE_NAME)).unwrap()).unwrap();
+        v["format"] = serde_json::json!(FORMAT + 1);
+        v["a_field_from_the_future"] = serde_json::json!({"x": 1});
+        let before = serde_json::to_vec(&v).unwrap();
+        std::fs::write(d.path().join(FILE_NAME), &before).unwrap();
+        for err in [check_format(d.path()).unwrap_err(), KeyFile::load(d.path()).unwrap_err()] {
+            assert!(matches!(err, Error::NewerFormat(_)), "{err}");
+            assert!(err.to_string().contains("newer version of Dossier") && err.to_string().contains("not changed"), "{err}");
+        }
+        assert_eq!(std::fs::read(d.path().join(FILE_NAME)).unwrap(), before, "untouched");
     }
 
     #[test]

@@ -14,6 +14,7 @@ pub fn open(dir: &Path, key: &Key) -> Result<Connection> {
     let conn = Connection::open(dir.join(FILE_NAME))?;
     conn.execute_batch(&key_pragma(key))?;
     conn.query_row("SELECT count(*) FROM sqlite_master", [], |_| Ok(())).map_err(|_| Error::BadKey)?;
+    check_schema(&conn)?;
     conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY;")?;
     migrate(&conn)?;
     Ok(conn)
@@ -33,6 +34,12 @@ fn key_pragma(key: &Key) -> zeroize::Zeroizing<String> {
     s
 }
 
+/// The index schema version this app writes: SQLite `user_version` after the last migration.
+/// A vault keeps the version it was last opened with; an older app refuses a newer one.
+pub const SCHEMA_VERSION: usize = MIGRATIONS.len();
+
+/// One entry per schema step, applied in order in its own transaction. Only append: a vault's
+/// `user_version` counts the entries already applied. Old vaults are tested in `tests/upgrade.rs`.
 const MIGRATIONS: &[&str] = &[
     // 1: base schema
     r#"
@@ -209,8 +216,22 @@ const MIGRATIONS: &[&str] = &[
     "#,
 ];
 
+/// The schema version of an open index (`PRAGMA user_version`).
+pub fn schema_version(conn: &Connection) -> Result<i64> {
+    Ok(conn.query_row("PRAGMA user_version", [], |r| r.get(0))?)
+}
+
+/// A newer app's index is refused before any write: this app's schema must not touch it.
+fn check_schema(conn: &Connection) -> Result<i64> {
+    let version = schema_version(conn)?;
+    if version < 0 || version as usize > SCHEMA_VERSION {
+        return Err(crate::keyfile::newer("index", version as u64, SCHEMA_VERSION as u64));
+    }
+    Ok(version)
+}
+
 fn migrate(conn: &Connection) -> Result<()> {
-    let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    let version = check_schema(conn)?;
     for (i, sql) in MIGRATIONS.iter().enumerate().skip(version as usize) {
         let tx = conn.unchecked_transaction()?;
         tx.execute_batch(sql)?;

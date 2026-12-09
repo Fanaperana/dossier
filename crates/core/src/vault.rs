@@ -32,6 +32,9 @@ pub struct VaultInfo {
     pub created_at: String,
     pub documents: i64,
     pub disk_bytes: u64,
+    /// `vault.json` format and index schema version (`keyfile::FORMAT`, `db::SCHEMA_VERSION`).
+    pub format: u32,
+    pub schema: i64,
     /// Problems with the vault folder to show the user (sync conflict copies of the index).
     pub warnings: Vec<String>,
 }
@@ -59,6 +62,7 @@ impl Vault {
     }
 
     pub fn unlock(dir: &Path, passphrase: &str) -> Result<Vault> {
+        crate::keyfile::check_format(dir)?;
         crate::rotate::recover(dir)?;
         let kf = KeyFile::load(dir)?;
         let dek = kf.unlock(passphrase)?;
@@ -66,6 +70,7 @@ impl Vault {
     }
 
     pub fn unlock_with_recovery(dir: &Path, recovery_key: &str) -> Result<Vault> {
+        crate::keyfile::check_format(dir)?;
         crate::rotate::recover(dir)?;
         let kf = KeyFile::load(dir)?;
         let dek = kf.unlock_with_recovery(recovery_key)?;
@@ -76,6 +81,8 @@ impl Vault {
     /// holds a fresh in-use lease (unless `force`), before the index is opened. The caller takes
     /// the lease with [`crate::lease::Guard::acquire`] once the session is live.
     pub fn unlock_checked(dir: &Path, secret: &str, recovery: bool, force: bool) -> Result<Vault> {
+        // A vault from a newer Dossier is refused before anything in the folder is touched.
+        crate::keyfile::check_format(dir)?;
         // Finish or undo a data-key rotation that was cut off (`rotate.rs`).
         crate::rotate::recover(dir)?;
         let kf = KeyFile::load(dir)?;
@@ -141,8 +148,11 @@ impl Vault {
 
     pub fn info(&self) -> Result<VaultInfo> {
         let kf = self.keyfile.lock().map_err(|_| Error::Locked)?.clone();
-        let documents = self.conn()?.query_row("SELECT count(*) FROM documents", [], |r| r.get(0))?;
-        Ok(VaultInfo { id: kf.id, name: kf.name, dir: self.dir.display().to_string(), created_at: kf.created_at, documents, disk_bytes: self.disk_usage(), warnings: self.open_warnings.iter().cloned().chain(crate::lease::conflict_warning(&self.dir)).collect() })
+        let (documents, schema) = {
+            let c = self.conn()?;
+            (c.query_row("SELECT count(*) FROM documents", [], |r| r.get(0))?, crate::db::schema_version(&c)?)
+        };
+        Ok(VaultInfo { id: kf.id, name: kf.name, dir: self.dir.display().to_string(), created_at: kf.created_at, documents, disk_bytes: self.disk_usage(), format: kf.format, schema, warnings: self.open_warnings.iter().cloned().chain(crate::lease::conflict_warning(&self.dir)).collect() })
     }
 }
 
@@ -254,6 +264,27 @@ mod tests {
         assert!(Vault::unlock(dir.path(), "brand new passphrase").is_ok());
         assert!(Vault::unlock(dir.path(), "forgotten passphrase").is_err());
         assert!(Vault::unlock_with_recovery(dir.path(), &rk).is_ok(), "the recovery key still works");
+    }
+
+    /// A vault last opened by a newer Dossier (a higher index schema) is refused by this one
+    /// with a clear message, and nothing in the folder changes.
+    #[test]
+    fn a_newer_index_is_refused_and_left_alone() {
+        let (dir, v) = test_vault();
+        assert_eq!(v.info().unwrap().schema, crate::db::SCHEMA_VERSION as i64);
+        v.conn().unwrap().execute_batch(&format!("PRAGMA user_version = {}", crate::db::SCHEMA_VERSION + 1)).unwrap();
+        drop(v);
+        let snapshot = || {
+            let mut files: Vec<(String, Vec<u8>)> = walkdir::WalkDir::new(dir.path()).into_iter().filter_map(|e| e.ok()).filter(|e| e.file_type().is_file()).map(|e| (e.path().display().to_string(), std::fs::read(e.path()).unwrap())).collect();
+            files.sort();
+            files
+        };
+        let before = snapshot();
+        for err in [Vault::unlock(dir.path(), "test passphrase").err().unwrap(), Vault::unlock_checked(dir.path(), "test passphrase", false, false).err().unwrap()] {
+            assert!(matches!(err, Error::NewerFormat(_)), "{err}");
+            assert!(err.to_string().contains("newer version of Dossier"), "{err}");
+        }
+        assert_eq!(before, snapshot(), "the refused vault was changed");
     }
 
     #[test]

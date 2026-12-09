@@ -193,7 +193,7 @@ fn run(s: &Shared) {
                     if ok && st.embed_ready
                         && let Err(e) = sync_embed_key(&s.vault, &a)
                     {
-                        set(s, |p| p.last_error = Some(e.to_string()));
+                        fail(s, &e);
                     }
                     (a, ok, st.vision_ready, Instant::now())
                 })
@@ -219,7 +219,7 @@ fn run(s: &Shared) {
                 }
             });
             if let Err(e) = r {
-                set(s, |p| p.last_error = Some(e.to_string()));
+                fail(s, &e);
             }
             (s.notify)(Event::Changed { what: "sources" });
             continue;
@@ -237,11 +237,18 @@ fn run(s: &Shared) {
                 wait(s, Duration::from_secs(30));
             }
             Err(e) => {
-                set(s, |p| p.last_error = Some(e.to_string()));
+                fail(s, &e);
                 wait(s, Duration::from_secs(5));
             }
         }
     }
+}
+
+/// A worker error: shown on the Sources card and kept (scrubbed) for "Copy diagnostics".
+fn fail(s: &Shared, e: &impl std::fmt::Display) {
+    let msg = e.to_string();
+    crate::diag::record("worker", &msg);
+    set(s, |p| p.last_error = Some(msg));
 }
 
 fn stopping(s: &Shared) -> bool {
@@ -288,6 +295,7 @@ fn process_one(s: &Shared, ai: Option<(&Ai, bool)>) -> Result<bool> {
         return Ok(false);
     }
     if let Err(e) = outcome {
+        crate::diag::record("read", &e.to_string());
         v.conn()?.execute("UPDATE candidates SET state = 'error', reason = ?2 WHERE id = ?1", params![id, e.to_string()])?;
     }
     // The file just read has left the queue: count again, so the sidebar and the Sources card
@@ -348,7 +356,7 @@ fn read_candidate(s: &Shared, id: &str, path: &str, name: &str, ext: &str, expli
             Ok(g) => guess = g,
             // Cancelled by a lock: store nothing; the file stays queued.
             Err(_) if stopping(s) => return Ok(()),
-            Err(e) => set(s, |p| p.last_error = Some(e.to_string())),
+            Err(e) => fail(s, &e),
         }
     }
     if !explicit && !guess.is_document {
@@ -407,7 +415,7 @@ fn ai_one_document(s: &Shared, ai: Option<(&Ai, bool)>) -> Result<bool> {
         Err(_) if stopping(s) => return Ok(false),
         Err(e) => {
             crate::docs::set_ai_state(v, &id, "failed")?;
-            set(s, |p| p.last_error = Some(e.to_string()));
+            fail(s, &e);
         }
     }
     (s.notify)(Event::Changed { what: "documents" });

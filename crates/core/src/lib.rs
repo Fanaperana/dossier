@@ -12,6 +12,7 @@ pub mod change;
 pub mod countries;
 pub mod crypto;
 pub mod db;
+pub mod diag;
 pub mod diceware;
 pub mod docs;
 pub mod doctypes;

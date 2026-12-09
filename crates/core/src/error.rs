@@ -16,6 +16,9 @@ pub enum Error {
     Invalid(String),
     #[error("access denied: {0}")]
     Denied(String),
+    /// A vault written by a newer Dossier (vault.json `format` or the index schema). Nothing was changed.
+    #[error("{0}")]
+    NewerFormat(String),
     #[error("the vault file is damaged: {0}")]
     Corrupt(String),
     #[error("local AI is not available: {0}")]

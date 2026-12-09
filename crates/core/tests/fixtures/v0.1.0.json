@@ -1,0 +1,15 @@
+{
+  "documents": {
+    "bill": "8b23961d-0664-4d66-a2db-3e31534bc7d8",
+    "passport": "c5ecfc7a-cd1a-49f3-9d08-48eee9d459c9",
+    "w2": "065e3ace-a2c4-4345-8c37-47bc00787934"
+  },
+  "made_with": "v0.1.0",
+  "pack_id": "dfbeff33-e544-449b-88cb-1804354651cb",
+  "passphrase": "fixture passphrase not secret",
+  "recovery_key": "HEW9-10JG-CZH3-70X8-6JJ3-NGRH-R7MS-F3VX",
+  "token": {
+    "id": "fc5a77a4-cf9c-4ed9-bd63-2efaaa91e29c",
+    "token": "dsk_a20ac7f00e3cdd108dac6ea40f3928dbf7902ab122d3285d"
+  }
+}
