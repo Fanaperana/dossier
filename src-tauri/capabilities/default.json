@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Dossier commands, events, the open/save dialogs, and closing the main window from JS (the unsaved-changes guard). No shell, no general file system access, no HTTP plugin.",
+  "description": "Dossier commands, events, the open/save dialogs, closing the main window from JS (the unsaved-changes guard), and the updater (check, download, install a signed update from the configured GitHub Releases address) with restart. No shell, no general file system access, no HTTP plugin.",
   "windows": [
     "main"
   ],
@@ -9,6 +9,8 @@
     "core:default",
     "core:window:allow-destroy",
     "dialog:allow-open",
-    "dialog:allow-save"
+    "dialog:allow-save",
+    "updater:default",
+    "process:allow-restart"
   ]
 }

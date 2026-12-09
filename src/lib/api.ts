@@ -350,6 +350,9 @@ export interface VaultInfo {
   created_at: string;
   documents: number;
   disk_bytes: number;
+  /** vault.json format and index schema version. */
+  format: number;
+  schema: number;
   /** Problems with the vault folder, such as sync conflict copies of the index. */
   warnings: string[];
 }
@@ -474,7 +477,19 @@ export interface ClipIdea {
   summary: string;
 }
 
+export interface AboutInfo {
+  version: string;
+  /** This build has an updater public key and address. */
+  updates: boolean;
+  update_url: string | null;
+  os: string;
+  debug: boolean;
+}
+
 export const api = {
+  about: () => invoke<AboutInfo>('about_info'),
+  /** A plain-text report made on this PC (versions, counts, scrubbed recent errors). Sent nowhere. */
+  diagnostics: () => invoke<string>('diagnostics'),
   lockState: () => invoke<{ unlocked: boolean; info: VaultInfo | null }>('lock_state'),
   workspaces: () => invoke<Workspace[]>('workspaces_list'),
   workspaceAdd: (path: string) => invoke<Workspace>('workspace_add', { path }),

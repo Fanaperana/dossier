@@ -2,6 +2,7 @@
 //! web view through the `dossier://` protocol (never through disk), auto-locks when idle, and
 //! runs the MCP server for delegated access.
 
+mod about;
 mod ai_models;
 mod extras;
 mod protocol;
@@ -54,8 +55,12 @@ static CANCEL: Mutex<Option<Arc<AtomicBool>>> = Mutex::new(None);
 
 type Res<T> = Result<T, String>;
 
+/// A command's error, as the UI shows it. Also kept (scrubbed, in memory only) for "Copy
+/// diagnostics" in Settings → About.
 fn e(err: impl std::fmt::Display) -> String {
-    err.to_string()
+    let msg = err.to_string();
+    dossier_core::diag::record("command", &msg);
+    msg
 }
 
 impl AppState {
@@ -671,7 +676,23 @@ fn touch(st: State<AppState>) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let builder = tauri::Builder::default().plugin(tauri_plugin_dialog::init());
+    // A panic message can hold whatever value was being handled. Print and keep only the
+    // scrubbed text (no paths, numbers, quoted text), never to a file: stderr has no console in
+    // a release build, and the diagnostics ring is in memory.
+    std::panic::set_hook(Box::new(|info| {
+        let payload = info.payload().downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| info.payload().downcast_ref::<String>().cloned()).unwrap_or_default();
+        let at = info.location().map(|l| format!("{}:{}", l.file(), l.line())).unwrap_or_default();
+        let msg = dossier_core::diag::scrub(&format!("{at}: {payload}"));
+        dossier_core::diag::record("panic", &msg);
+        eprintln!("Dossier panicked at {msg}");
+    }));
+    let builder = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        // Updates: only from the endpoint in tauri.conf.json (GitHub Releases of this repository),
+        // and only when the update's signature matches the public key there. The UI checks at most
+        // once a day and installs only when the user clicks "Restart to update".
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init());
     // Debug builds only: lets the Tauri MCP server drive the window for end-to-end tests.
     // Bound to 127.0.0.1. Only with the `mcp-bridge` feature (`pnpm dev:app`) in a debug build:
     // a release build does not link the plugin at all.
@@ -680,6 +701,8 @@ pub fn run() {
     builder
         .register_asynchronous_uri_scheme_protocol("dossier", protocol::handle)
         .setup(|app| {
+            // Crash dumps of the web view can hold decrypted page memory: remove any left over.
+            about::clear_webview_crash_reports(app.handle());
             // The bundled pdfium (tauri.<os>.conf.json puts it in the resource folder).
             if let Ok(res) = app.path().resource_dir() {
                 dossier_core::platform::set_pdfium_dir(res.join("pdfium"));
@@ -716,6 +739,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             extras::generate_passphrase,
+            about::about_info,
+            about::diagnostics,
             lock_state,
             workspaces_list,
             workspace_add,

@@ -78,6 +78,9 @@ A **token** is `(id, name, H_k(secret), scope, expires_at, revoked)` with
 | B1 | Restore is all or nothing under power loss: when no restore runs, the target is absent or a complete vault, never partial | M | `formal/models/src/backup.rs`, `formal/tla/Restore.tla` |
 | B2 | A restore never completes from a damaged backup | M, T | same; `backup.rs` tests |
 | B3 | A backup changed on purpose (another `vault.json` swapped in with fixed-up plain hashes) does not open: the manifest MAC fails at the first unlock | T | `backup.rs` test `a_backup_with_a_swapped_key_file_is_refused_at_unlock` |
+| U1 | Updates come only from the endpoint in `tauri.conf.json` (`https://github.com/Fanaperana/dossier/releases/latest/download/latest.json`, HTTPS) and are installed only when their minisign signature verifies against `plugins.updater.pubkey`; with an empty key the app offers no update. The app checks at most once a day and on request, downloads on the user's click and installs on "Restart to update" after a lock | review | `src-tauri/tauri.conf.json`, `src/lib/updates.ts`, `src-tauri/src/about.rs` |
+| G1 | Diagnostics hold no personal data: errors are scrubbed when recorded (paths with user and file names, quoted text, digit runs of 4+, tokens, keys, e-mail addresses, URL paths and user info), kept in memory only (30 entries); vault lines are versions and counts; panics print only the scrubbed message | T | `diag.rs` tests, `about.rs` |
+| G2 | WebView2 crash dumps left in the app's `EBWebView\Crashpad` folder are deleted at start; only that folder is touched | T | `about.rs` test `crash_reports_are_removed_and_nothing_else` |
 | A1 | Every change through `change::apply` writes exactly one audit row; token secrets never appear in the audit log | T | `docs.rs`, `tokens.rs` tests |
 
 ## 4. Data invariants
@@ -93,12 +96,15 @@ A **token** is `(id, name, H_k(secret), scope, expires_at, revoked)` with
 | P13 | Backup round trip: any vault restores to the same documents, texts and pages and opens with the same passphrase | P | `properties.rs` |
 | D1 | The same bytes are one document | T | `docs.rs` tests |
 | D2 | Editing a file never loses the old one (it becomes a version; restoring a version keeps the current one as a version) | T | `files.rs` tests |
+| V1 | Upgrade: vaults written by 0.1.0 and 0.1.1 unlock, migrate to `db::SCHEMA_VERSION` and keep documents, file versions, pages, links, packs, picks, tokens and settings; a vault whose `vault.json` `format` or index `user_version` is newer than this app is refused with `NewerFormat` and its folder is left byte for byte as it was | T | `tests/upgrade.rs`, `keyfile.rs`, `vault.rs` tests |
 | D3 | A delete never removes a blob that a concurrent import of the same bytes points at: "still used?" and the delete run under the index lock, and writers put the blob again under that lock | T | `docs.rs` test `delete_racing_an_import_of_the_same_bytes_keeps_the_blob` |
 
 ## 5. Trusted base and limits
 
 These are assumed, not verified here: the RustCrypto `chacha20poly1305`, `argon2` and `blake3`
-crates, SQLCipher and OpenSSL, the Rust compiler and standard library, Windows and WebView2, and
+crates, SQLCipher and OpenSSL, the Rust compiler and standard library, Windows and WebView2,
+`tauri-plugin-updater` (its signature check with `minisign-verify`) and GitHub Releases as the update host (an
+attacker who has the owner's signing key and the repository can ship an update), and
 Ollama (whose output is treated as untrusted input: it is parsed and cleaned, never executed).
 
 - **K** proofs are bounded: inputs up to the sizes stated in each harness and listed in
@@ -119,7 +125,9 @@ Ollama (whose output is treated as untrusted input: it is parsed and cleaned, ne
   the keys are dropped. A cancelled AI request finishes on its own helper thread (at most 120 s) and
   holds only its request body (an excerpt of the document text, or a page image), not the keys.
 - WebView2 may write crash dumps (`EBWebView\Crashpad\reports` in the app's data folder) that can hold
-  decrypted page memory. Dossier does not change WebView2's crash reporting; upload follows the Windows
+  decrypted page memory. No supported switch, API or policy turns them off (Microsoft's WebView2 browser-flag,
+  user-data-folder and policy documentation list none; open request MicrosoftEdge/WebView2Feedback#4966), and
+  undocumented flags are not passed. Dossier deletes leftover dumps at start (G2); upload follows the Windows
   diagnostic-data setting.
 
 ## 6. Bugs found by this work

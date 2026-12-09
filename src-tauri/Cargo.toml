@@ -23,6 +23,9 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 tauri = { version = "2.13.0", features = [] }
 tauri-plugin-dialog = "2.9.0"
+tauri-plugin-process = "2"
+tauri-plugin-updater = "2"
+os_info = { version = "3", default-features = false }
 # Debug-only window driver for end-to-end UI tests; `pnpm dev:app` turns it on. Not in release builds.
 tauri-plugin-mcp-bridge = { version = "0.13", optional = true }
 tokio = { version = "1.54.1", features = ["rt"] }

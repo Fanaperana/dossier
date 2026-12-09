@@ -2,6 +2,7 @@ import { listen } from '@tauri-apps/api/event';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { FileUp, LoaderCircle } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
+import { UpdateBanner } from './components/about';
 import { CommandPalette } from './components/command-palette';
 import { ErrorBoundary } from './components/error-boundary';
 import { PasteCatcher } from './components/paste-catcher';
@@ -9,6 +10,7 @@ import { Sidebar } from './components/sidebar';
 import { api, type Meta, type VaultInfo } from './lib/api';
 import { AppProvider, useApp } from './lib/store';
 import { useToast } from './lib/toast';
+import { checkOnStart } from './lib/updates';
 import { message, plural } from './lib/utils';
 import { DelegationPage } from './pages/delegation';
 import { DocumentsPage } from './pages/documents';
@@ -112,6 +114,8 @@ export function App() {
   useEffect(() => {
     void Promise.all([api.lockState(), api.meta()]).then(([l, meta]) => setState({ info: l.info, meta, ready: true }));
     const off = listen('locked', () => setState((s) => ({ ...s, info: null, switching: false })));
+    // At most once a day; finds and offers, never installs without a click.
+    void checkOnStart();
     return () => void off.then((f) => f());
   }, []);
 
@@ -127,10 +131,18 @@ export function App() {
       </div>
     );
   }
-  if (!state.info) return <LockScreen switching={state.switching} onUnlocked={(info) => setState((s) => ({ ...s, info, switching: false }))} />;
   return (
-    <AppProvider key={state.info.id} info={state.info} meta={state.meta} onLock={lock}>
-      <Unlocked />
-    </AppProvider>
+    <div className="flex h-full flex-col">
+      <UpdateBanner />
+      <div className="min-h-0 flex-1">
+        {!state.info ? (
+          <LockScreen switching={state.switching} onUnlocked={(info) => setState((s) => ({ ...s, info, switching: false }))} />
+        ) : (
+          <AppProvider key={state.info.id} info={state.info} meta={state.meta} onLock={lock}>
+            <Unlocked />
+          </AppProvider>
+        )}
+      </div>
+    </div>
   );
 }

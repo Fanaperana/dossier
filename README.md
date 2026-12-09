@@ -16,6 +16,7 @@ For one person (or a family) who is tired of searching for the same documents ag
 - 📦 **Packs**: visa, rental, KYC or tax checklists that export one PDF.
 - 💾 **Move to a new PC**: one encrypted `.dossier` backup, restored with your passphrase or recovery key.
 - 🤝 **Delegation**: give an AI agent access to only some documents over MCP.
+- 🔄 **Updates itself, when you say so**: a signed update from the project's GitHub Releases, offered at most once a day, installed only on your click. Old vaults open and upgrade; a vault from a newer version is refused, never damaged.
 - ✅ **Tested and specified**: 136 user checks run in the real window, a formal spec with Kani proofs, model checking of locking and restore, and property tests.
 
 ![Documents with a Thai ID card open](docs/screenshot.png)
@@ -67,6 +68,9 @@ For one person (or a family) who is tired of searching for the same documents ag
 - Backups carry a tamper check keyed by the vault's key; the first unlock after a restore refuses a backup changed after it was made.
 - A vault open on another PC (in a synced folder) is refused unless you choose **Open anyway**, and sync conflict copies of the index are reported.
 - Delegated access (MCP): a facts-only token sees only type, dates, holder, number and tags, and searches only those; scope limits that name nothing are refused.
+- Updates come only from the address built into the app (this repository's GitHub Releases, `latest.json`) over HTTPS, and are installed only when their minisign signature matches the public key built into the app (`tauri-plugin-updater` checks it before installing). Dossier checks at most once a day on start and on **Check for updates**; it downloads only when you click **Download** and installs only on **Restart to update**, after locking the vault. A build without the public key cannot update itself.
+- **Copy diagnostics** (Settings → About) makes a plain-text report on this PC: versions, processor threads, memory, graphics card, the AI setup, counts in the vault (numbers only) and the last 30 error messages. Errors are kept in memory only and scrubbed when they are recorded: paths (with their user names and file names), quoted text, numbers of 4 or more digits, tokens, keys and e-mail addresses are replaced (`crates/core/src/diag.rs`, with tests). Nothing is sent: you paste it where you choose.
+- Rust panics print and keep only a scrubbed message (no file is written). WebView2 crash dumps can hold decrypted page memory and cannot be switched off (see Known limits); Dossier deletes any left in its web view folder each time it starts.
 - A fresh-context security review was done on 2026-12-05; its 17 findings (1 high, 4 medium, the rest low) are fixed or documented in `docs/SPEC.md`.
 - Measured on the test vault below: 23 files on disk, 0 hits for names and numbers from the documents.
 
@@ -91,6 +95,29 @@ Installers for every version are on the repository's **Releases** page, built by
 | Windows x64 | `Dossier_<version>_x64-setup.exe` or `.msi` | Not code-signed yet: SmartScreen → *More info → Run anyway* |
 | macOS Apple silicon | `Dossier_<version>_aarch64.dmg` | Not signed or notarized yet: right-click → *Open* the first time |
 | Linux x64 | `.deb` or `.AppImage` | `libheif1` for iPhone (HEIC) photos |
+
+**Auto-update.** Installed copies check this repository's Releases at most once a day when they start (and on
+Settings → About → **Check for updates**). A new version shows a bar at the top of the window: **Download**, then
+**Restart to update** (the vault locks, the installer runs, the new version starts). Nothing installs without your
+click, and an update whose signature does not match the key built into the app is refused. Linux: only the AppImage
+updates itself; a `.deb` is updated by installing the new `.deb`.
+
+Setting up the signing key (once, by the owner; Dossier's code never creates keys):
+
+1. Make the key pair on your own PC: `pnpm tauri signer generate -w ~/.tauri/dossier.key` (choose a password). It
+   writes the private key to `~/.tauri/dossier.key` and the public key to `~/.tauri/dossier.key.pub`. Keep the
+   private key and its password safe and off the repository: losing it means installed copies can no longer update.
+2. Put the public key (the one line of text in `dossier.key.pub`) into `src-tauri/tauri.conf.json` →
+   `plugins.updater.pubkey` and commit it. It is not secret.
+3. Add two Actions secrets to this repository (Settings → Secrets and variables → Actions):
+   `TAURI_SIGNING_PRIVATE_KEY` (the content of `dossier.key`) and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`.
+4. Push a version tag. With the secret set, the release workflow adds `src-tauri/tauri.updater.conf.json`
+   (`createUpdaterArtifacts`), signs the installers (`.sig`) and tauri-action uploads `latest.json`; without it the
+   release is built as before (no `latest.json`, so installed copies see no update) and the run shows a notice. A
+   secret with an empty public key stops the release with an error.
+
+Versions released before the public key is in the app (0.1.x) cannot update themselves: install the first version
+with the key by hand once.
 
 With the GitHub CLI: `gh release download --repo <owner>/dossier --pattern '*setup.exe'` (or `'*.dmg'`, `'*.deb'`).
 A new release is made by pushing a version tag: `git tag v0.1.1 && git push origin v0.1.1`.
@@ -133,6 +160,23 @@ release workflow needs the secret. To set it up (once, by the owner): make an SS
 **read-only deploy key** (Settings → Deploy keys), and the private half to this repository as the Actions secret
 `LLM_RUNTIME_SSH_KEY` (Settings → Secrets and variables → Actions). CI then reads llm-runtime over SSH
 (`CARGO_NET_GIT_FETCH_WITH_CLI=true` and a git `insteadOf` rule, set in CI only).
+
+## Vault format and upgrades
+
+A vault records two versions: `format` in `vault.json` (now 1) and the index schema, SQLite `user_version` (now 5,
+one step per entry in `MIGRATIONS` in `crates/core/src/db.rs`). Settings → This vault shows them as **Vault format
+1.5**.
+
+- **Older vaults open.** A vault made by any earlier release is upgraded in place the first time it is unlocked,
+  one transaction per step, and keeps its documents, file versions, pages and links, packs and picks, access
+  tokens and settings. This is tested on real vaults written by 0.1.0 and 0.1.1 (`crates/core/tests/upgrade.rs`,
+  fixtures in `crates/core/tests/fixtures/`, fake data only).
+- **Newer vaults are refused, not damaged.** If a vault was written by a newer Dossier (a higher `format` or
+  schema), this version says *This vault was made by a newer version of Dossier … Update Dossier to open it. The
+  vault was not changed.* and changes nothing in the folder (tested). Versions 0.1.0 and 0.1.1 do not have this
+  check: do not open a vault with them after a newer version has opened it.
+- An upgrade is one way. Make a backup (Settings → Create backup) before you install a new version if you may want
+  to go back.
 
 ## How it works
 
@@ -182,7 +226,7 @@ docs/TEST-PLAN.md   the user test plan; results in docs/test-runs/
 ## Tests and measurements
 
 ```
-cargo test --workspace                                   # 123 core (incl. property tests), 7 MCP, 7 model, 6 pure, 5 app, 2 protocol
+cargo test --workspace                                   # core (incl. property tests and old-vault upgrades), MCP, models, pure, app, protocol
 cargo test --release --manifest-path crates/ai-helper/Cargo.toml --features cuda   # the AI helper
 cargo clippy --workspace --all-targets -- -D warnings
 pnpm typecheck
@@ -194,6 +238,8 @@ node scripts/fixtures/make-photos.mjs                    # phone-photo versions 
 cargo run --release -p dossier-core --example sweep_bench -- tmp/fixtures-photos --by-folder
 cargo run --release -p dossier-core --example xplat_smoke -- tmp/fixtures      # reading works on this OS
 cargo run --release -p dossier-core --example platform_bench -- pdf tmp/fixtures/*/*.pdf  # PDF render ms
+cargo run --release -p dossier-core --example large_vault  # 5,000 fake documents: create, unlock, search, backup, sweep
+node scripts/licenses.mjs                                # public/licenses.json for Settings → About → Open-source licences
 node scripts/fixtures/make-form.mjs                      # a fake fillable visa form for the PDF editor
 node scripts/check-redact-paste.mjs                      # (app running) redaction removes text; screenshot paste
 ```
@@ -307,7 +353,8 @@ Installer sizes (measured): Windows NSIS 15.3 MB, MSI 19.7 MB (program 36.9 MB);
 - After a redaction, choose "Save and delete older versions" (or "Save as new document") so the unredacted file leaves the vault. Backups made before still hold it.
 - Word documents are edited as pages and exported again; the original layout (fonts, page setup) is not kept. The page editor's Word export embeds images linked alone on a line and turns tables into Word tables.
 - Copying a recovery key or token goes through the system clipboard (Windows clipboard history and cloud clipboard, if on); Dossier clears it after 60 s. Printing may leave a copy in the print queue.
-- WebView2 crash reports (in the app's data folder) can hold decrypted page memory; Dossier does not change WebView2's crash reporting.
+- WebView2 crash reports (`EBWebView\Crashpad\reports` in the app's local data folder) can hold decrypted page memory. WebView2 has no supported switch, API or policy to turn them off (its documented browser flags, user data folder and policy pages list none; the feature request is MicrosoftEdge/WebView2Feedback#4966), and Microsoft advises against undocumented flags in production, so Dossier does not pass any. It deletes any dumps left there each time it starts; a dump written during a crash stays until the next start, and Windows may upload it according to its diagnostic-data setting.
+- Auto-update needs the owner's signing key (see Download); until it is set up, installed copies cannot update themselves. A `.deb` install does not update itself.
 - Backups made before a data-key rotation still open with the old passphrase and old recovery key: make a new backup and delete the old ones.
 - A backup whose manifest is over 16 MB (about 100,000 files) or with a file over 2 GB is refused.
 - The formal proofs are bounded (input sizes in `formal/RESULTS.md`) and cover the core rules, not the UI, OCR or AI quality. The TLA+ models have not been run with TLC (running the TLA+ tools was not permitted in this environment); the same models are checked by `formal/models`, and a smoke test runs the real lock code under racing threads.

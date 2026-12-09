@@ -1,6 +1,7 @@
 import { LoaderCircle, Monitor, Moon, Sun } from 'lucide-react';
 import { DicewarePicker } from '@/components/diceware';
 import { useEffect, useState, type ReactNode } from 'react';
+import { AboutCard } from '@/components/about';
 import { BackupCard } from '@/components/backup';
 import { RecoveryKeyBox } from '@/components/secret';
 import { Button, Dialog, Input, Pill, Select, Switch } from '@/components/ui';
@@ -291,6 +292,15 @@ export function SettingsPage() {
           <div className="rounded-md bg-muted px-3 py-2 text-[12px] text-muted-foreground">
             Back up this folder like any other. It is useless without your passphrase or recovery key. Keep the recovery key on paper, away from this PC.
           </div>
+          <Row label="Vault format" hint="Older vaults are upgraded when they open; a vault from a newer Dossier is refused, not changed.">
+            <span className="font-mono text-[12px] tabular-nums text-muted-foreground">
+              {info.format}.{info.schema}
+            </span>
+          </Row>
+        </Card>
+
+        <Card title="About">
+          <AboutCard />
         </Card>
       </div>
     </div>

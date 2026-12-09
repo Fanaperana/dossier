@@ -79,6 +79,30 @@ jobs:
       - name: Fetch pdfium
         run: node scripts/fetch-pdfium.mjs
       - run: pnpm install --frozen-lockfile
+      # Settings → About → Open-source licences (public/licenses.json, bundled with the UI).
+      - name: Open-source licences
+        run: node scripts/licenses.mjs
+
+      # Auto-update: with the TAURI_SIGNING_PRIVATE_KEY secret, the installers are signed for the
+      # updater (src-tauri/tauri.updater.conf.json) and tauri-action uploads latest.json. Without
+      # it the release is built as before and installed apps cannot update themselves (README,
+      # section Auto-update). The public key in tauri.conf.json must match the private key.
+      - name: Updater signing
+        id: updater
+        shell: bash
+        env:
+          KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          if [ -n "$KEY" ]; then
+            if ! node -e "const c=require('./src-tauri/tauri.conf.json'); process.exit(c.plugins?.updater?.pubkey?.trim() ? 0 : 1)"; then
+              echo "::error title=Updater public key missing::TAURI_SIGNING_PRIVATE_KEY is set but plugins.updater.pubkey in src-tauri/tauri.conf.json is empty. Paste the public key there (README, section Auto-update)."
+              exit 1
+            fi
+            echo "config=--config src-tauri/tauri.updater.conf.json" >> "$GITHUB_OUTPUT"
+          else
+            echo "config=" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Updates not signed::The TAURI_SIGNING_PRIVATE_KEY secret is not set: no updater artifacts or latest.json. Installed apps will not see this release as an update."
+          fi
 
       # The built-in AI helper: Vulkan on Windows and Linux (any recent GPU driver runs it),
       # Metal on macOS. llama.cpp's Vulkan backend needs the SDK (headers, loader, glslc),
@@ -111,10 +135,17 @@ jobs:
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Empty when the secrets are not set; only used with the updater overlay.
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           tauriScript: pnpm tauri
-          # Bundles src-tauri/binaries/dossier-ai-<triple> next to the app.
-          args: --config src-tauri/tauri.sidecar.conf.json
+          # Bundles src-tauri/binaries/dossier-ai-<triple> next to the app; with the signing key,
+          # also the signed updater artifacts (.sig) for latest.json.
+          args: --config src-tauri/tauri.sidecar.conf.json ${{ steps.updater.outputs.config }}
+          includeUpdaterJson: true
+          # Windows updates use the NSIS installer (the one most people install).
+          updaterJsonPreferNsis: true
           tagName: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
           releaseName: Dossier ${{ github.ref_name }}
           releaseDraft: false
@@ -129,6 +160,8 @@ jobs:
 
             **Local AI**: built in. On first start, Home and Settings → Local AI offer to download the models (about 6.4 GB, from Hugging Face, checked by SHA-256); the AI then runs on this PC only. Without them, Dossier sorts files by keywords. Your own Ollama still works (Settings → Local AI → Ollama).
 
+            **Updates**: Dossier checks this repository's Releases at most once a day and offers a new version in a bar at the top; it installs only when you click *Restart to update*, after checking the update's signature (Settings → About).
+
             The user manual is in `docs/manual/` in the repository. Known limits are listed in the README.
 
       - uses: actions/upload-artifact@v4
@@ -136,6 +169,7 @@ jobs:
           name: dossier-${{ runner.os }}
           path: |
             target/release/bundle/nsis/*.exe
+            target/release/bundle/**/*.sig
             target/release/bundle/msi/*.msi
             target/release/bundle/dmg/*.dmg
             target/release/bundle/appimage/*.AppImage
