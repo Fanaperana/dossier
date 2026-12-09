@@ -1198,7 +1198,7 @@ dependencies = [
 
 [[package]]
 name = "dossier-ai-proto"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1206,7 +1206,7 @@ dependencies = [
 
 [[package]]
 name = "dossier-app"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "dossier-core",
  "dossier-mcp",
@@ -1225,7 +1225,7 @@ dependencies = [
 
 [[package]]
 name = "dossier-core"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "argon2",
  "base64 0.23.1",
@@ -1268,7 +1268,7 @@ dependencies = [
 
 [[package]]
 name = "dossier-mcp"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -1284,11 +1284,11 @@ dependencies = [
 
 [[package]]
 name = "dossier-models"
-version = "0.1.1"
+version = "0.2.0"
 
 [[package]]
 name = "dossier-pure"
-version = "0.1.1"
+version = "0.2.0"
 
 [[package]]
 name = "dpi"

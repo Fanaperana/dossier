@@ -160,7 +160,7 @@ jobs:
 
             **Local AI**: built in. On first start, Home and Settings → Local AI offer to download the models (about 6.4 GB, from Hugging Face, checked by SHA-256); the AI then runs on this PC only. Without them, Dossier sorts files by keywords. Your own Ollama still works (Settings → Local AI → Ollama).
 
-            **Updates**: Dossier checks this repository's Releases at most once a day and offers a new version in a bar at the top; it installs only when you click *Restart to update*, after checking the update's signature (Settings → About).
+            **Updates**: Dossier checks this repository's Releases at most once a day and offers a new version in a bar at the top; it installs only when you click *Restart to update*, after checking the update's signature (Settings → About). Versions 0.1.x cannot update themselves: install 0.2.0 or later by hand once.
 
             The user manual is in `docs/manual/` in the repository. Known limits are listed in the README.
 
