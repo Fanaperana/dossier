@@ -386,7 +386,7 @@ dependencies = [
 
 [[package]]
 name = "dossier-ai"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "base64 0.23.1",
  "candle-core",
@@ -400,7 +400,7 @@ dependencies = [
 
 [[package]]
 name = "dossier-ai-proto"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "serde",
  "serde_json",
