@@ -24,6 +24,10 @@ Click **Sources** in the sidebar. The page has three parts: the status card, **Y
 1. Click **Add folder…** at the top right.
 2. Pick a folder and confirm. It appears under **Your sources**.
 
+Or drag one or more folders from Explorer (or Finder) onto the Sources page. A box says **Drop a folder to sweep it,
+subfolders included**. Let go: each folder appears under **Your sources**, the sweep starts at once, and a message says
+*1 folder added as a source. Sweeping now, subfolders included.* Files dropped there with the folders are added by hand.
+
 Dossier refuses some places:
 
 - The vault folder itself: *invalid input: the vault folder cannot be a source*. A parent folder is fine; the sweep
@@ -119,6 +123,8 @@ and fills in their facts in the background.
   and choose **Add files…**. Pick one or more files (PDF, JPG, PNG, HEIC, TIFF, WebP, BMP, DOCX, XLSX, ODT, TXT).
 - Drag files from Explorer (or Finder) onto the Dossier window. A box says **Drop to add to the vault (encrypted)**.
   Let go. A message says *N files added. They appear in the vault as soon as they are read.* and the Inbox opens.
+  A dropped folder is read once, subfolders included, with the sweep's rules (supported types, size limits, no system
+  or hidden folders); its files go to the Inbox like a sweep's. To keep sweeping a folder, drop it on the Sources page.
 - Paste files or screenshots: see [chapter 10](10-clipboard-and-drop.md).
 
 ## Let Dossier file by itself (Autopilot)

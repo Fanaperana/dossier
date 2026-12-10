@@ -427,18 +427,38 @@ async fn inbox_bulk(app: AppHandle, st: State<'_, AppState>, ids: Vec<String>, a
     Ok(out)
 }
 
+#[derive(serde::Serialize)]
+struct Dropped {
+    /// Files queued for reading.
+    files: usize,
+    /// Folders added as sources (only with `as_sources`).
+    sources: usize,
+}
+
+/// Files and folders the user dropped or chose. With `as_sources` (a drop on the Sources page)
+/// each folder becomes a source and a sweep starts; otherwise a folder's files are queued once.
 #[tauri::command]
-async fn add_files(st: State<'_, AppState>, paths: Vec<String>) -> Res<usize> {
+async fn add_files(app: AppHandle, st: State<'_, AppState>, paths: Vec<String>, as_sources: Option<bool>) -> Res<Dropped> {
     let v = st.vault()?;
-    let n = blocking(move || {
+    let as_sources = as_sources.unwrap_or(false);
+    let out = blocking(move || {
         for p in &paths {
             dossier_core::vault::check_user_path(Path::new(p))?;
         }
-        dossier_core::inbox::add_files(&v, &paths)
+        let (folders, rest): (Vec<String>, Vec<String>) = paths.into_iter().partition(|p| as_sources && Path::new(p).is_dir());
+        for path in &folders {
+            change::apply(&v, &Actor::User, Change::AddSource { path: path.clone() })?;
+        }
+        Ok(Dropped { files: dossier_core::inbox::add_files(&v, &rest)?, sources: folders.len() })
     })
     .await?;
-    st.with_jobs(|j| j.wake());
-    Ok(n)
+    if out.sources > 0 {
+        st.with_jobs(|j| j.sweep_now());
+        let _ = app.emit("changed", "sources");
+    } else {
+        st.with_jobs(|j| j.wake());
+    }
+    Ok(out)
 }
 
 #[tauri::command]

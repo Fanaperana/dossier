@@ -60,8 +60,10 @@ function Main() {
 /** Drop files anywhere to add them to the vault. */
 function DropZone() {
   const toast = useToast();
-  const { go } = useApp();
+  const { go, route } = useApp();
   const [over, setOver] = useState(false);
+  // On the Sources page a dropped folder becomes a source; elsewhere its files are read once.
+  const onSources = route.name === 'sources';
   useEffect(() => {
     const off = getCurrentWebview().onDragDropEvent(async (e) => {
       if (e.payload.type === 'enter' || e.payload.type === 'over') setOver(true);
@@ -69,21 +71,25 @@ function DropZone() {
       else if (e.payload.type === 'drop') {
         setOver(false);
         try {
-          const n = await api.addFiles(e.payload.paths);
-          toast(`${plural(n, 'file')} added. They appear in the vault as soon as they are read.`);
-          go({ name: 'inbox' });
+          const { files, sources } = await api.addFiles(e.payload.paths, onSources);
+          if (sources > 0) {
+            toast(`${plural(sources, 'folder')} added as ${sources === 1 ? 'a source' : 'sources'}. Sweeping now, subfolders included.${files ? ` ${plural(files, 'file')} queued.` : ''}`);
+            return;
+          }
+          toast(files ? `${plural(files, 'file')} added. They appear in the vault as soon as they are read.` : 'No new documents found: nothing was added.');
+          if (files) go({ name: 'inbox' });
         } catch (err) {
           toast(message(err), 'error');
         }
       }
     });
     return () => void off.then((f) => f());
-  }, [toast, go]);
+  }, [toast, go, onSources]);
   if (!over) return null;
   return (
     <div className="pointer-events-none fixed inset-0 z-[70] flex items-center justify-center bg-signal/10 backdrop-blur-[1px]">
       <div className="flex items-center gap-3 rounded-xl border-2 border-dashed border-signal bg-card px-6 py-4 text-[14px] font-medium shadow-xl">
-        <FileUp className="size-5 text-signal" /> Drop to add to the vault (encrypted)
+        <FileUp className="size-5 text-signal" /> {onSources ? 'Drop a folder to sweep it, subfolders included' : 'Drop to add to the vault (encrypted)'}
       </div>
     </div>
   );

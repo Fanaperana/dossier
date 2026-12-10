@@ -53,11 +53,16 @@ window **Dossier link** shows its title and an **Open** button. Click **Open** t
 
 ## Drag and drop
 
-Drag one or more files from Explorer (or Finder) onto the Dossier window.
+Drag one or more files or folders from Explorer (or Finder) onto the Dossier window.
 
 1. A dashed box says **Drop to add to the vault (encrypted)**.
-2. Let go. Message: *N files added. They appear in the vault as soon as they are read.*
+2. Let go. Message: *N files added. They appear in the vault as soon as they are read.* If nothing new was found:
+   *No new documents found: nothing was added.*
 3. The Inbox opens. Dossier reads the files and adds them to the vault by itself.
+
+A folder is read once, subfolders included, with the sweep's rules; its files go to the Inbox for review like a
+sweep's. On the **Sources** page a dropped folder becomes a source instead, and the sweep starts
+([chapter 3](03-sources-and-sweeping.md)).
 
 ## Copy from Dossier
 

@@ -78,12 +78,26 @@ pub fn set_state(vault: &Vault, id: &str, state: &str) -> Result<()> {
 }
 
 /// Queue files the user chose by hand. They skip the "is it a document" filter and are added
-/// to the vault as soon as they are read.
+/// to the vault as soon as they are read. A folder is walked with the sweep's rules, subfolders
+/// included, and its files go through the filter like a sweep's. Returns the files queued.
 pub fn add_files(vault: &Vault, paths: &[String]) -> Result<usize> {
     let mut n = 0;
     for p in paths {
         let path = std::path::Path::new(p);
         let meta = std::fs::metadata(path).map_err(|_| Error::NotFound(p.clone()))?;
+        if meta.is_dir() {
+            let vault_dir = crate::scan::dunce(vault.dir());
+            if crate::scan::dunce(path).starts_with(&vault_dir) {
+                return Err(Error::Invalid("the vault folder cannot be added".into()));
+            }
+            crate::scan::walk(path, &vault_dir, &|| false, |f| {
+                if crate::scan::queue_path(vault, &f.path.display().to_string(), &f.ext, f.size as i64, f.mtime, false)? {
+                    n += 1;
+                }
+                Ok(())
+            })?;
+            continue;
+        }
         if !meta.is_file() {
             continue;
         }
@@ -178,5 +192,39 @@ mod tests {
             .unwrap();
         let doc = import(&v, "c1").unwrap();
         assert!(crate::docs::get(&v, &doc).unwrap().text.contains("Example Logistics"));
+    }
+
+    /// Regression: a dropped folder added nothing, because only plain files were queued.
+    #[test]
+    fn a_dropped_folder_queues_its_files_and_subfolders_like_a_sweep() {
+        let (_d, v) = crate::vault::test_vault();
+        let src = tempfile::tempdir().unwrap();
+        let s = src.path();
+        std::fs::create_dir_all(s.join("Taxes").join("2025")).unwrap();
+        std::fs::create_dir(s.join("node_modules")).unwrap();
+        std::fs::write(s.join("lease.pdf"), vec![b'x'; 4000]).unwrap();
+        std::fs::write(s.join("Taxes").join("w2.pdf"), vec![b'x'; 4000]).unwrap();
+        std::fs::write(s.join("Taxes").join("2025").join("1099.docx"), vec![b'x'; 4000]).unwrap();
+        std::fs::write(s.join("tool.exe"), vec![0u8; 5000]).unwrap();
+        std::fs::write(s.join("node_modules").join("readme.pdf"), vec![b'x'; 4000]).unwrap();
+        let alone = tempfile::tempdir().unwrap();
+        let file = alone.path().join("passport.pdf");
+        std::fs::write(&file, vec![b'x'; 4000]).unwrap();
+
+        let n = add_files(&v, &[s.display().to_string(), file.display().to_string()]).unwrap();
+        assert_eq!(n, 4, "three files in the folder tree, one file on its own");
+        let explicit: Vec<(String, bool)> = {
+            let conn = v.conn().unwrap();
+            let mut st = conn.prepare("SELECT path, explicit FROM candidates ORDER BY path").unwrap();
+            st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(|r| r.unwrap()).collect()
+        };
+        let flag = |name: &str| explicit.iter().find(|(p, _)| p.ends_with(name)).map(|(_, e)| *e);
+        assert_eq!(flag("passport.pdf"), Some(true), "a file dropped on its own skips the document filter");
+        assert_eq!(flag("1099.docx"), Some(false), "files from a folder go through it, like a sweep");
+        assert_eq!((flag("w2.pdf"), flag("lease.pdf")), (Some(false), Some(false)));
+        assert_eq!((flag("tool.exe"), flag("readme.pdf")), (None, None), "unsupported types and skipped folders stay out");
+
+        assert_eq!(add_files(&v, &[s.display().to_string()]).unwrap(), 0, "a second drop queues nothing unchanged");
+        assert!(add_files(&v, &[v.dir().display().to_string()]).is_err(), "the vault folder cannot be added");
     }
 }

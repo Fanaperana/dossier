@@ -158,6 +158,8 @@ listed in area N). Never a real document.
 | I4 | Paste while typing in a field | No dialog (normal paste) |
 | I5 | Palette "Paste from clipboard…" | Same dialog |
 | I6 | Drop files on the window | n/t native drop; `add_files` |
+| I7 | Drop a folder with subfolders (PDFs, a DOCX, an `.exe`, a `node_modules` folder) on Home | Its PDFs and DOCX, subfolders included, go to the Inbox; the `.exe` and `node_modules` do not; a second drop says "No new documents found" |
+| I8 | Drop the same kind of folder on Sources | It appears under Your sources; the sweep starts; the folder's files go to the Inbox |
 
 ## J. Delegation (MCP)
 

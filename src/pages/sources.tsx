@@ -120,7 +120,7 @@ export function SourcesPage() {
         <section>
           <SectionLabel>Your sources</SectionLabel>
           {sources.length === 0 ? (
-            <div className="rounded-lg border border-dashed border-border p-6 text-center text-[13px] text-muted-foreground">No sources yet. Pick one of the places below, or add any folder.</div>
+            <div className="rounded-lg border border-dashed border-border p-6 text-center text-[13px] text-muted-foreground">No sources yet. Pick one of the places below, add any folder, or drop a folder here.</div>
           ) : (
             <div className="overflow-hidden rounded-lg border border-border">
               {sources.map((s) => (

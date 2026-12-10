@@ -214,46 +214,73 @@ fn skip_dir(e: &DirEntry, vault_dir: &Path, source: &Path) -> bool {
     e.path() == vault_dir || is_system_root(os, e.path()) || skip_rel(os, &names_below(e.path(), source))
 }
 
+/// A file a sweep would read: a supported type within the size limits.
+pub(crate) struct Found {
+    pub path: PathBuf,
+    pub ext: String,
+    /// Bytes.
+    pub size: u64,
+    /// Seconds since the Unix epoch.
+    pub mtime: i64,
+}
+
+/// How a walk ended.
+pub(crate) struct Walked {
+    pub cancelled: bool,
+    pub skipped_dirs: u64,
+}
+
+/// Walk `root` and its subfolders with the sweep's rules (skipped folders, supported types,
+/// size limits) and call `on_found` for each file. `cancel` stops early.
+pub(crate) fn walk(root: &Path, vault_dir: &Path, cancel: &dyn Fn() -> bool, mut on_found: impl FnMut(Found) -> Result<()>) -> Result<Walked> {
+    let mut skipped_dirs = 0;
+    let walker = WalkDir::new(root).follow_links(false).into_iter().filter_entry(|e| !(e.file_type().is_dir() && skip_dir(e, vault_dir, root)));
+    for entry in walker {
+        if cancel() {
+            return Ok(Walked { cancelled: true, skipped_dirs });
+        }
+        let Ok(entry) = entry else {
+            skipped_dirs += 1;
+            continue;
+        };
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        let path = entry.path();
+        let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+        if !crate::extract::supported(&ext) {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else { continue };
+        let size = meta.len();
+        let min = if crate::extract::IMAGE_EXTS.contains(&ext.as_str()) { MIN_IMAGE_BYTES } else { MIN_OTHER_BYTES };
+        if size < min || size > MAX_BYTES {
+            continue;
+        }
+        let mtime = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64).unwrap_or(0);
+        on_found(Found { path: path.to_path_buf(), ext, size, mtime })?;
+    }
+    Ok(Walked { cancelled: false, skipped_dirs })
+}
+
 /// Walk every enabled source and queue new or changed files. `cancel` stops early.
 pub fn sweep(vault: &Vault, cancel: &dyn Fn() -> bool, mut on_file: impl FnMut(u64)) -> Result<SweepReport> {
     let mut report = SweepReport::default();
     let vault_dir = dunce(vault.dir());
     for src in sources(vault)?.into_iter().filter(|s| s.enabled && s.exists) {
         let mut found = 0i64;
-        let root = PathBuf::from(&src.path);
-        let walker = WalkDir::new(&src.path).follow_links(false).into_iter().filter_entry(|e| {
-            let skip = e.file_type().is_dir() && skip_dir(e, &vault_dir, &root);
-            !skip
-        });
-        for entry in walker {
-            if cancel() {
-                return Ok(report);
-            }
-            let Ok(entry) = entry else {
-                report.skipped_dirs += 1;
-                continue;
-            };
-            if !entry.file_type().is_file() {
-                continue;
-            }
-            let path = entry.path();
-            let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
-            if !crate::extract::supported(&ext) {
-                continue;
-            }
-            let Ok(meta) = entry.metadata() else { continue };
-            let size = meta.len();
-            let min = if crate::extract::IMAGE_EXTS.contains(&ext.as_str()) { MIN_IMAGE_BYTES } else { MIN_OTHER_BYTES };
-            if size < min || size > MAX_BYTES {
-                continue;
-            }
+        let walked = walk(Path::new(&src.path), &vault_dir, cancel, |f| {
             report.files_seen += 1;
             found += 1;
             on_file(report.files_seen);
-            let mtime = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64).unwrap_or(0);
-            if queue_path(vault, &path.display().to_string(), &ext, size as i64, mtime, false)? {
+            if queue_path(vault, &f.path.display().to_string(), &f.ext, f.size as i64, f.mtime, false)? {
                 report.new_or_changed += 1;
             }
+            Ok(())
+        })?;
+        report.skipped_dirs += walked.skipped_dirs;
+        if walked.cancelled {
+            return Ok(report);
         }
         vault.conn()?.execute("UPDATE sources SET last_scan = ?2, found = ?3 WHERE path = ?1", params![src.path, crate::now(), found])?;
     }
