@@ -111,7 +111,25 @@ jobs:
         with:
           path: target/ai
           key: ai-helper-${{ matrix.ai }}-${{ runner.os }}-${{ hashFiles('crates/ai-helper/Cargo.lock') }}
+      # Windows builds the helper with Ninja, as on the owner's PC. With the MSBuild generator,
+      # llama.cpp's vulkan-shaders-gen (a CMake ExternalProject) ran its install step before its
+      # configure step ended ("Not a file: .../cmake_install.cmake"): v0.2.1 failed twice, also
+      # from a clean target. Ninja orders those steps. The MSVC environment puts cl.exe on PATH
+      # for the shader tool's own sub-build.
+      - name: MSVC environment (Windows)
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+      - name: Ninja (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: command -v ninja || choco install ninja -y --no-progress
+      - name: Build the AI helper (sidecar, Windows, Ninja)
+        if: runner.os == 'Windows'
+        env:
+          CMAKE_GENERATOR: Ninja
+        run: node scripts/build-ai-helper.mjs --${{ matrix.ai }}
       - name: Build the AI helper (sidecar)
+        if: runner.os != 'Windows'
         run: node scripts/build-ai-helper.mjs --${{ matrix.ai }}
 
       # Windows: nsis + msi, macOS: app + dmg, Linux: AppImage + deb (src-tauri/tauri.<os>.conf.json).
