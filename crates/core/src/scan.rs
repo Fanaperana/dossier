@@ -140,7 +140,8 @@ pub struct SweepReport {
     pub skipped_dirs: u64,
 }
 
-pub fn add_source(vault: &Vault, path: &str) -> Result<()> {
+/// Returns false when the folder was already a source.
+pub fn add_source(vault: &Vault, path: &str) -> Result<bool> {
     let p = Path::new(path);
     if !p.is_dir() {
         return Err(Error::Invalid(format!("{path} is not a folder")));
@@ -149,8 +150,8 @@ pub fn add_source(vault: &Vault, path: &str) -> Result<()> {
     if canon.starts_with(dunce(vault.dir())) {
         return Err(Error::Invalid("the vault folder cannot be a source".into()));
     }
-    vault.conn()?.execute("INSERT OR IGNORE INTO sources(path) VALUES (?1)", [canon.display().to_string()])?;
-    Ok(())
+    let n = vault.conn()?.execute("INSERT OR IGNORE INTO sources(path) VALUES (?1)", [canon.display().to_string()])?;
+    Ok(n == 1)
 }
 
 pub fn sources(vault: &Vault) -> Result<Vec<Source>> {
@@ -330,7 +331,8 @@ mod tests {
         std::fs::write(src.path().join("tool.exe"), vec![0u8; 5000]).unwrap();
         std::fs::create_dir(src.path().join("node_modules")).unwrap();
         std::fs::write(src.path().join("node_modules").join("readme.pdf"), vec![b'x'; 4000]).unwrap();
-        add_source(&v, &src.path().display().to_string()).unwrap();
+        assert!(add_source(&v, &src.path().display().to_string()).unwrap());
+        assert!(!add_source(&v, &src.path().display().to_string()).unwrap(), "already a source");
         let r = sweep(&v, &|| false, |_| {}).unwrap();
         assert_eq!((r.files_seen, r.new_or_changed), (1, 1));
         let again = sweep(&v, &|| false, |_| {}).unwrap();

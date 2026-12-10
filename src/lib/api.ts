@@ -518,7 +518,7 @@ export const api = {
   inboxGet: (id: string) => invoke<{ candidate: Candidate; text: string }>('inbox_get', { id }),
   inboxBulk: (ids: string[], action: 'import' | 'ignore' | 'restore') => invoke<{ ok: number; errors: string[] }>('inbox_bulk', { ids, action }),
   /** Files are queued; folders are walked (subfolders too), or become sources with `asSources`. */
-  addFiles: (paths: string[], asSources = false) => invoke<{ files: number; sources: number }>('add_files', { paths, asSources }),
+  addFiles: (paths: string[], asSources = false) => invoke<{ files: number; sources: number; folders: number; errors: string[] }>('add_files', { paths, asSources }),
   sources: () => invoke<Source[]>('sources_list'),
   suggestSources: () => invoke<Suggestion[]>('suggest_sources'),
   sweep: () => invoke<void>('sweep_now'),

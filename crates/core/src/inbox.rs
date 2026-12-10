@@ -80,22 +80,28 @@ pub fn set_state(vault: &Vault, id: &str, state: &str) -> Result<()> {
 /// Queue files the user chose by hand. They skip the "is it a document" filter and are added
 /// to the vault as soon as they are read. A folder is walked with the sweep's rules, subfolders
 /// included, and its files go through the filter like a sweep's. Returns the files queued.
-pub fn add_files(vault: &Vault, paths: &[String]) -> Result<usize> {
+/// `cancel` stops a long folder walk (the vault locked); what was queued so far stays.
+pub fn add_files(vault: &Vault, paths: &[String], cancel: &dyn Fn() -> bool) -> Result<usize> {
     let mut n = 0;
     for p in paths {
         let path = std::path::Path::new(p);
         let meta = std::fs::metadata(path).map_err(|_| Error::NotFound(p.clone()))?;
         if meta.is_dir() {
             let vault_dir = crate::scan::dunce(vault.dir());
-            if crate::scan::dunce(path).starts_with(&vault_dir) {
+            // The canonical root, so the walk's vault check matches through a junction or subst drive.
+            let root = crate::scan::dunce(path);
+            if root.starts_with(&vault_dir) {
                 return Err(Error::Invalid("the vault folder cannot be added".into()));
             }
-            crate::scan::walk(path, &vault_dir, &|| false, |f| {
+            let walked = crate::scan::walk(&root, &vault_dir, cancel, |f| {
                 if crate::scan::queue_path(vault, &f.path.display().to_string(), &f.ext, f.size as i64, f.mtime, false)? {
                     n += 1;
                 }
                 Ok(())
             })?;
+            if walked.cancelled {
+                return Ok(n);
+            }
             continue;
         }
         if !meta.is_file() {
@@ -211,7 +217,7 @@ mod tests {
         let file = alone.path().join("passport.pdf");
         std::fs::write(&file, vec![b'x'; 4000]).unwrap();
 
-        let n = add_files(&v, &[s.display().to_string(), file.display().to_string()]).unwrap();
+        let n = add_files(&v, &[s.display().to_string(), file.display().to_string()], &|| false).unwrap();
         assert_eq!(n, 4, "three files in the folder tree, one file on its own");
         let explicit: Vec<(String, bool)> = {
             let conn = v.conn().unwrap();
@@ -224,7 +230,10 @@ mod tests {
         assert_eq!((flag("w2.pdf"), flag("lease.pdf")), (Some(false), Some(false)));
         assert_eq!((flag("tool.exe"), flag("readme.pdf")), (None, None), "unsupported types and skipped folders stay out");
 
-        assert_eq!(add_files(&v, &[s.display().to_string()]).unwrap(), 0, "a second drop queues nothing unchanged");
-        assert!(add_files(&v, &[v.dir().display().to_string()]).is_err(), "the vault folder cannot be added");
+        assert_eq!(add_files(&v, &[s.display().to_string()], &|| false).unwrap(), 0, "a second drop queues nothing unchanged");
+        assert!(add_files(&v, &[v.dir().display().to_string()], &|| false).is_err(), "the vault folder cannot be added");
+        let other = tempfile::tempdir().unwrap();
+        std::fs::write(other.path().join("deed.pdf"), vec![b'x'; 4000]).unwrap();
+        assert_eq!(add_files(&v, &[other.path().display().to_string()], &|| true).unwrap(), 0, "a lock stops the walk");
     }
 }

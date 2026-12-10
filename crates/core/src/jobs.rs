@@ -524,7 +524,7 @@ mod tests {
         assert_eq!(state_of(&v, &copy), ("ignored".into(), Some(crate::docs::DELETED_REASON.into())));
         assert_eq!(crate::inbox::counts(&v).unwrap().pending, 0);
         // Added by hand (drop / Add files): it goes in, and is no longer remembered as deleted.
-        crate::inbox::add_files(&v, &[copy.display().to_string()]).unwrap();
+        crate::inbox::add_files(&v, &[copy.display().to_string()], &|| false).unwrap();
         while process_one(&s, None).unwrap() {}
         assert_eq!(state_of(&v, &copy).0, "imported");
         let hash = blake3::hash(body.as_bytes()).to_hex().to_string();

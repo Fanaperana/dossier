@@ -1,7 +1,7 @@
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { FileUp, LoaderCircle } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { UpdateBanner } from './components/about';
 import { CommandPalette } from './components/command-palette';
 import { ErrorBoundary } from './components/error-boundary';
@@ -64,27 +64,39 @@ function DropZone() {
   const [over, setOver] = useState(false);
   // On the Sources page a dropped folder becomes a source; elsewhere its files are read once.
   const onSources = route.name === 'sources';
+  // One subscription for the app's life: a new one per page change could leave two listeners
+  // for a moment (unlisten is async) and add a drop twice. The handler reads the latest values.
+  const latest = useRef({ onSources, toast, go });
+  latest.current = { onSources, toast, go };
   useEffect(() => {
     const off = getCurrentWebview().onDragDropEvent(async (e) => {
       if (e.payload.type === 'enter' || e.payload.type === 'over') setOver(true);
       else if (e.payload.type === 'leave') setOver(false);
       else if (e.payload.type === 'drop') {
         setOver(false);
+        const { onSources, toast, go } = latest.current;
         try {
-          const { files, sources } = await api.addFiles(e.payload.paths, onSources);
-          if (sources > 0) {
-            toast(`${plural(sources, 'folder')} added as ${sources === 1 ? 'a source' : 'sources'}. Sweeping now, subfolders included.${files ? ` ${plural(files, 'file')} queued.` : ''}`);
+          const r = await api.addFiles(e.payload.paths, onSources);
+          const failed = r.errors.length ? ` Not added: ${r.errors.join('; ')}` : '';
+          if (r.folders > 0) {
+            const known = r.folders - r.sources;
+            const what = r.sources ? `${plural(r.sources, 'folder')} added as ${r.sources === 1 ? 'a source' : 'sources'}.` : `Already ${known === 1 ? 'a source' : 'sources'}.`;
+            toast(`${what} Sweeping now, subfolders included.${r.files ? ` ${plural(r.files, 'file')} queued.` : ''}${failed}`, r.errors.length ? 'error' : undefined);
             return;
           }
-          toast(files ? `${plural(files, 'file')} added. They appear in the vault as soon as they are read.` : 'No new documents found: nothing was added.');
-          if (files) go({ name: 'inbox' });
+          if (!r.files) {
+            toast(failed ? failed.trim() : 'No new documents found: nothing was added.', failed ? 'error' : undefined);
+            return;
+          }
+          toast(`${plural(r.files, 'file')} added. They appear in the vault as soon as they are read.${failed}`, r.errors.length ? 'error' : undefined);
+          go({ name: 'inbox' });
         } catch (err) {
           toast(message(err), 'error');
         }
       }
     });
     return () => void off.then((f) => f());
-  }, [toast, go, onSources]);
+  }, []);
   if (!over) return null;
   return (
     <div className="pointer-events-none fixed inset-0 z-[70] flex items-center justify-center bg-signal/10 backdrop-blur-[1px]">

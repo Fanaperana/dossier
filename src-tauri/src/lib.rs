@@ -431,32 +431,55 @@ async fn inbox_bulk(app: AppHandle, st: State<'_, AppState>, ids: Vec<String>, a
 struct Dropped {
     /// Files queued for reading.
     files: usize,
-    /// Folders added as sources (only with `as_sources`).
+    /// Folders that became new sources (only with `as_sources`).
     sources: usize,
+    /// Folders dropped on Sources, new or not: each drop sweeps them.
+    folders: usize,
+    /// Paths that could not be added, one message each; the others were added.
+    errors: Vec<String>,
 }
 
 /// Files and folders the user dropped or chose. With `as_sources` (a drop on the Sources page)
 /// each folder becomes a source and a sweep starts; otherwise a folder's files are queued once.
+/// Each path is handled on its own: one bad path does not undo or hide the others. Fails only
+/// when nothing at all was added.
 #[tauri::command]
 async fn add_files(app: AppHandle, st: State<'_, AppState>, paths: Vec<String>, as_sources: Option<bool>) -> Res<Dropped> {
     let v = st.vault()?;
     let as_sources = as_sources.unwrap_or(false);
-    let out = blocking(move || {
+    // Raised when the vault locks: a long folder walk stops there.
+    let cancel = CANCEL.lock().ok().and_then(|c| c.clone());
+    let out = tauri::async_runtime::spawn_blocking(move || {
+        let stop = || cancel.as_ref().is_some_and(|c| c.load(Ordering::SeqCst));
+        let mut out = Dropped { files: 0, sources: 0, folders: 0, errors: Vec::new() };
         for p in &paths {
-            dossier_core::vault::check_user_path(Path::new(p))?;
+            let path = Path::new(p);
+            let res = dossier_core::vault::check_user_path(path).and_then(|()| {
+                if as_sources && path.is_dir() {
+                    let added = change::apply(&v, &Actor::User, Change::AddSource { path: p.clone() })?;
+                    out.sources += usize::from(added["added"].as_bool().unwrap_or(false));
+                    out.folders += 1;
+                } else {
+                    out.files += dossier_core::inbox::add_files(&v, std::slice::from_ref(p), &stop)?;
+                }
+                Ok(())
+            });
+            if let Err(err) = res {
+                out.errors.push(e(err));
+            }
         }
-        let (folders, rest): (Vec<String>, Vec<String>) = paths.into_iter().partition(|p| as_sources && Path::new(p).is_dir());
-        for path in &folders {
-            change::apply(&v, &Actor::User, Change::AddSource { path: path.clone() })?;
-        }
-        Ok(Dropped { files: dossier_core::inbox::add_files(&v, &rest)?, sources: folders.len() })
+        out
     })
-    .await?;
-    if out.sources > 0 {
+    .await
+    .map_err(e)?;
+    if out.folders > 0 {
         st.with_jobs(|j| j.sweep_now());
         let _ = app.emit("changed", "sources");
     } else {
         st.with_jobs(|j| j.wake());
+    }
+    if out.files == 0 && out.folders == 0 && !out.errors.is_empty() {
+        return Err(out.errors.join("; "));
     }
     Ok(out)
 }
