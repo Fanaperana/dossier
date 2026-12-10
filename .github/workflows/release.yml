@@ -103,11 +103,14 @@ jobs:
         if: runner.os == 'Windows'
         shell: bash
         run: echo "LIBCLANG_PATH=C:\\Program Files\\LLVM\\bin" >> "$GITHUB_ENV"
+      # Exact key only, no restore-keys: v0.2.1 restored v0.2.0's target/ai on Windows and the
+      # llama.cpp Vulkan shader tool (a CMake ExternalProject) failed on its half-built state
+      # ("Not a file: .../vulkan-shaders-gen-build/cmake_install.cmake"). A version bump changes
+      # the lock file, so a release builds the helper clean (about 45 min on Windows).
       - uses: actions/cache@v4
         with:
           path: target/ai
           key: ai-helper-${{ matrix.ai }}-${{ runner.os }}-${{ hashFiles('crates/ai-helper/Cargo.lock') }}
-          restore-keys: ai-helper-${{ matrix.ai }}-${{ runner.os }}-
       - name: Build the AI helper (sidecar)
         run: node scripts/build-ai-helper.mjs --${{ matrix.ai }}
 
